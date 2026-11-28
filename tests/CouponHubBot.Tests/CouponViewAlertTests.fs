@@ -34,7 +34,7 @@ type CouponViewAlertTests(fixture: DefaultCouponHubTestContainers) =
         let! calls = fixture.GetFakeCalls("sendMessage")
         return calls |> Array.choose (fun call ->
             match parseCallBody call.Body with
-            | Some parsed when parsed.Text |> Option.exists (fun text -> text.Contains($"(ID {viewerId}) отправлены чужие купоны")) ->
+            | Some parsed when parsed.Text |> Option.exists (fun text -> text.Contains($"(ID {viewerId}) взято разных чужих купонов")) ->
                 parsed.ChatId
             | _ -> None) |> Array.sort
     }
@@ -47,7 +47,7 @@ type CouponViewAlertTests(fixture: DefaultCouponHubTestContainers) =
     }
 
     [<Fact>]
-    member _.``Eleventh distinct peer delivery alerts both admins privately even if the take photo failed`` () = task {
+    member _.``Eleventh distinct peer take alerts admins even if the photo fails`` () = task {
         let viewer = Tg.user(id = 98860L, username = "viewer")
         let command text = send (Tg.dmMessage(text, viewer))
         do! prepare viewer
@@ -57,55 +57,93 @@ type CouponViewAlertTests(fixture: DefaultCouponHubTestContainers) =
         for _ in 1..10 do
             let! id = coupon owner.Id null
             do! command $"/take {id}"
-            do! command "/my"
             do! command $"/return {id}"
+            do! command $"/take {id}"
+            do! command $"/return {id}"
+        let! before = recipients viewer.Id
+        Assert.Empty before
+
         let! last = coupon owner.Id "2000000000015"
-        do! command "/list"
         do! fixture.SetMethodError("sendPhoto", true)
         try do! command $"/take {last}"
         with error ->
             do! fixture.SetMethodError("sendPhoto", false)
             return raise error
         do! fixture.SetMethodError("sendPhoto", false)
-        let! before = recipients viewer.Id
-        Assert.Empty before
-
-        do! send (Tg.dmCallback($"barcode:{last}", viewer))
-        let! afterBarcode = recipients viewer.Id
-        Assert.Equal<int64>([| 900L; 901L |], afterBarcode)
-        do! command $"/return {last}"
-        do! command $"/take {last}"
         let! after = recipients viewer.Id
         Assert.Equal<int64>([| 900L; 901L |], after)
+
+        do! command "/my"
+        do! send (Tg.dmCallback($"barcode:{last}", viewer))
+        do! command $"/take {last}"
+        let! afterReread = recipients viewer.Id
+        Assert.Equal<int64>(after, afterReread)
     }
 
     [<Fact>]
-    member _.``Album delivery counts the rolling window and concurrent views send one alert per admin`` () = task {
-        let viewer = Tg.user(id = 98862L, username = "album_viewer")
+    member _.``Rolling take history and concurrent reservations respect each admin cooldown`` () = task {
+        let viewer = Tg.user(id = 98862L, username = "viewer")
         let command text = send (Tg.dmMessage(text, viewer))
         do! prepare viewer
         do! setThreshold 1
         try
-            let! older = coupon owner.Id null
-            do! command $"/take {older}"
-            do! command $"/return {older}"
-            let! _ = fixture.Execute("UPDATE coupon_view SET seen_at = seen_at - interval '24 hours' WHERE user_id=@id", {| id = viewer.Id |})
+            let! old = coupon owner.Id null
+            do! command $"/take {old}"
+            do! command $"/return {old}"
+            let! _ = fixture.Execute(
+                """UPDATE coupon_event SET created_at = now() - interval '24 hours'
+                   WHERE coupon_id=@old AND event_type='taken'""", {| old = old |})
             let! first = coupon owner.Id null
             do! command $"/take {first}"
-            let! second = coupon owner.Id null
-            let! _ = fixture.Execute("UPDATE coupon SET status='taken', taken_by=@viewer WHERE id=@id", {| viewer = viewer.Id; id = second |})
             let! before = recipients viewer.Id
             Assert.Empty before
-            do! Task.WhenAll(command "/my", command "/my") |> taskIgnore
+            let! second = coupon owner.Id null
+            let! third = coupon owner.Id null
+            do! Task.WhenAll(send (Tg.dmCallback($"take:{second}", viewer)), command $"/take {third}") |> taskIgnore
             let! after = recipients viewer.Id
             Assert.Equal<int64>([| 900L; 901L |], after)
+
             let! _ = fixture.Execute(
-                "UPDATE coupon_view_alert SET sent_at = sent_at - interval '24 hours' WHERE user_id=@id AND admin_id=900",
-                {| id = viewer.Id |})
+                """UPDATE "user" SET take_alert_sent_at = take_alert_sent_at || jsonb_build_object('900', now() - interval '24 hours')
+                   WHERE id=@id""", {| id = viewer.Id |})
             do! command "/my"
+            let! afterReread = recipients viewer.Id
+            Assert.Equal<int64>(after, afterReread)
+            do! command $"/take {second}"
+            let! afterFailedTake = recipients viewer.Id
+            Assert.Equal<int64>(after, afterFailedTake)
+            do! command $"/return {second}"
+            do! command $"/take {second}"
             let! next = recipients viewer.Id
             Assert.Equal<int64>([| 900L; 900L; 901L |], next)
         with error ->
+            do! setThreshold 10
+            return raise error
+        do! setThreshold 10
+    }
+
+    [<Fact>]
+    member _.``Failed admin DMs remain eligible at the next take`` () = task {
+        let viewer = Tg.user(id = 98863L, username = "viewer")
+        let command text = send (Tg.dmMessage(text, viewer))
+        do! prepare viewer
+        do! setThreshold 1
+        try
+            let! first = coupon owner.Id null
+            do! command $"/take {first}"
+            let! second = coupon owner.Id null
+            do! fixture.SetMethodError("sendMessage", true)
+            do! command $"/take {second}"
+            do! fixture.SetMethodError("sendMessage", false)
+            let! failed = recipients viewer.Id
+            Assert.Equal<int64>([| 900L; 901L |], failed)
+            do! fixture.ClearFakeCalls()
+            let! third = coupon owner.Id null
+            do! command $"/take {third}"
+            let! retried = recipients viewer.Id
+            Assert.Equal<int64>([| 900L; 901L |], retried)
+        with error ->
+            do! fixture.SetMethodError("sendMessage", false)
             do! setThreshold 10
             return raise error
         do! setThreshold 10

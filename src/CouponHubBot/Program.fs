@@ -146,7 +146,7 @@ if botConfOptions.Value.TestMode then
     .AddSingleton<CouponFlowHandler>()
     .AddSingleton<BatchDebounce>()
     .AddSingleton<CommandHandler>()
-    .AddSingleton<CouponViewAlerts>(fun sp -> CouponViewAlerts(connString, sp.GetRequiredService<_>(), sp.GetRequiredService<_>(), sp.GetRequiredService<_>(), sp.GetRequiredService<_>()))
+    .AddSingleton<CouponViewAlerts>(fun sp -> CouponViewAlerts(connString, sp.GetRequiredService<_>(), sp.GetRequiredService<_>(), sp.GetRequiredService<_>()))
     .AddSingleton<CallbackHandler>()
     .AddSingleton<DbService>(fun sp ->
         let opts = sp.GetRequiredService<IOptions<BotConfiguration>>()

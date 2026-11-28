@@ -1554,10 +1554,7 @@ RETURNING id;
             use! conn = openConn()
             use tx = conn.BeginTransaction(IsolationLevel.ReadCommitted)
 
-            // Per-user serialization. pg_advisory_xact_lock(bigint) auto-releases
-            // on commit/rollback. Concurrent webhooks for OTHER users don't block.
-            // No other code path in the bot uses advisory locks (vahter-bot is a
-            // separate DB), so the user_id keyspace is unambiguous.
+            // Album operations serialize by user ID in the bigint advisory-lock namespace.
             let! _ = conn.ExecuteAsync("SELECT pg_advisory_xact_lock(@u)", {| u = userId |}, tx)
 
             // A new album supersedes any single-photo wizard in progress. Doing

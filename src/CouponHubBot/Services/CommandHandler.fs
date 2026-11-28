@@ -2,6 +2,7 @@ namespace CouponHubBot.Services
 
 open System
 open System.Collections.Generic
+open System.Threading.Tasks
 open Microsoft.Extensions.Logging
 open Microsoft.Extensions.Options
 open Funogram.Telegram.Types
@@ -238,10 +239,12 @@ type CommandHandler(
                 do! sendText chatId $"Купон ID:{couponId} уже взят или не существует."
             | Taken coupon ->
                 let d = BotHelpers.formatUiDate coupon.expires_at
-                do! BotHelpers.sendPhotoWithCaption tg chatId coupon.photo_file_id
+                let delivery =
+                    BotHelpers.sendPhotoWithCaption tg chatId coupon.photo_file_id
                         $"Купон ID:{couponId} теперь твой: {BotHelpers.formatCouponValue coupon.value coupon.min_check}, истекает {d}"
                         (BotHelpers.singleTakenKeyboard coupon)
-                if coupon.owner_id <> taker.id then do! viewAlerts.RecordDelivery(taker, [| coupon.id |])
+                if coupon.owner_id = taker.id then do! delivery
+                else do! Task.WhenAll(delivery, viewAlerts.CheckAfterTake(taker)) |> taskIgnore
         }
 
     let handleBarcode (user: DbUser) (chatId: int64) (couponId: int) =
@@ -255,7 +258,6 @@ type CommandHandler(
                             chatId, InputFile.FileBytes($"coupon-{couponId}.png", bytes),
                             caption = $"Баркод купона ID:{couponId}", disableContentTypeDetection = true))
                         |> taskIgnore
-                    if coupon.owner_id <> user.id then do! viewAlerts.RecordDelivery(user, [| coupon.id |])
                 | None ->
                     do! sendText chatId "Не удалось сгенерировать баркод: нужен сохранённый 13-значный номер с правильной контрольной цифрой."
             | _ ->
@@ -335,8 +337,6 @@ type CommandHandler(
                 do! BotHelpers.sendPhoto tg chatId shown[0].photo_file_id
             elif shown.Length > 1 then
                 do! BotHelpers.sendMediaGroupPhotos tg chatId (shown |> Array.map (fun c -> c.photo_file_id))
-            let peerIds = shown |> Array.filter (fun c -> c.owner_id <> user.id) |> Array.map _.id
-            do! viewAlerts.RecordDelivery(user, peerIds)
 
             // 2) Text + inline buttons
             let truncationNote =
