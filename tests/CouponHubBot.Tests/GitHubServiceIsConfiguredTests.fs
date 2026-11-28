@@ -33,6 +33,7 @@ type GitHubServiceIsConfiguredTests() =
           DashboardEnabled = false
           TestMode = true
           MaxTakenCoupons = 6
+          CouponViewAlertThreshold = 10
           BatchDebounceMs = 5000 }
 
     let makeService (conf: BotConfiguration) =

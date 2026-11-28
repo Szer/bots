@@ -22,6 +22,8 @@ Telegram bot for collaborative coupon management in a private Russian-speaking c
 
 ### Admin commands
 
+`FEEDBACK_ADMINS` receive a private alert when a member takes more than `COUPON_VIEW_ALERT_THRESHOLD` distinct other members’ coupons within a rolling 24 hours (default 10). Each successful reservation counts even if the photo fails to send. Each admin receives at most one alert per member per 24 hours.
+
 - `/quarantine <Telegram ID>` blocks a registered user’s bot and dashboard access.
 - `/unquarantine <Telegram ID>` restores access for community members.
 
