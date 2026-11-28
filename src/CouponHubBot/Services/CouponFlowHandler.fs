@@ -203,9 +203,9 @@ type CouponFlowHandler(
                     | AddCouponResult.Expired ->
                         do! sendText chatId "Нельзя добавить истёкший купон (дата в прошлом). Проверь дату и попробуй ещё раз."
                     | AddCouponResult.DuplicatePhoto existingId ->
-                        do! sendText chatId $"Похоже, этот купон уже был добавлен ранее (та же фотография). Уже есть купон ID:{existingId}."
+                        do! sendText chatId (BotHelpers.duplicatePhotoText existingId)
                     | AddCouponResult.DuplicateBarcode existingId ->
-                        do! sendText chatId $"Купон с таким штрихкодом уже есть в базе и ещё не истёк. Уже есть купон ID:{existingId}."
+                        do! sendText chatId (BotHelpers.duplicateBarcodeText existingId)
                 | _ ->
                     do! sendText chatId "Не понял discount/min_check/date. Примеры: /add 10 50 2026-01-25 (или /add 10 50 25.01.2026, или /add 10 50 25)"
             else

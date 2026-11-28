@@ -82,11 +82,11 @@ type CallbackHandler(
                     Metrics.batchSkippedTotal.Add(1L, KeyValuePair("reason", box "Expired"))
                     do! db.MarkBatchItemFailed(item.id, "expired")
                 | AddCouponResult.DuplicatePhoto existingId ->
-                    skippedNotes.Add $"дубликат фото (ID:{existingId})"
+                    skippedNotes.Add $"дубликат фото (ID:{existingId}). {BotHelpers.undoHint existingId}"
                     Metrics.batchSkippedTotal.Add(1L, KeyValuePair("reason", box "DuplicatePhoto"))
                     do! db.MarkBatchItemFailed(item.id, $"dup_photo:{existingId}")
                 | AddCouponResult.DuplicateBarcode existingId ->
-                    skippedNotes.Add $"дубликат штрихкода (ID:{existingId})"
+                    skippedNotes.Add $"дубликат штрихкода (ID:{existingId}). {BotHelpers.undoHint existingId}"
                     Metrics.batchSkippedTotal.Add(1L, KeyValuePair("reason", box "DuplicateBarcode"))
                     do! db.MarkBatchItemFailed(item.id, $"dup_barcode:{existingId}")
 
@@ -295,10 +295,10 @@ type CallbackHandler(
                                         do! sendText chatId "Нельзя добавить истёкший купон (дата в прошлом). Начни заново: /add"
                                     | AddCouponResult.DuplicatePhoto existingId ->
                                         do! db.ClearPendingAddFlow user.id
-                                        do! sendText chatId $"Похоже, этот купон уже был добавлен ранее (та же фотография). Уже есть купон ID:{existingId}. Начни заново: /add"
+                                        do! sendText chatId (BotHelpers.duplicatePhotoText existingId)
                                     | AddCouponResult.DuplicateBarcode existingId ->
                                         do! db.ClearPendingAddFlow user.id
-                                        do! sendText chatId $"Купон с таким штрихкодом уже есть в базе и ещё не истёк. Уже есть купон ID:{existingId}. Начни заново: /add"
+                                        do! sendText chatId (BotHelpers.duplicateBarcodeText existingId)
                                 else
                                     do! sendText chatId "Этот шаг уже неактуален. Начни заново: /add"
                             | "addflow:ocr:no" ->
@@ -340,10 +340,10 @@ type CallbackHandler(
                                         do! sendText chatId "Нельзя добавить истёкший купон (дата в прошлом). Начни заново: /add"
                                     | AddCouponResult.DuplicatePhoto existingId ->
                                         do! db.ClearPendingAddFlow user.id
-                                        do! sendText chatId $"Похоже, этот купон уже был добавлен ранее (та же фотография). Уже есть купон ID:{existingId}. Начни заново: /add"
+                                        do! sendText chatId (BotHelpers.duplicatePhotoText existingId)
                                     | AddCouponResult.DuplicateBarcode existingId ->
                                         do! db.ClearPendingAddFlow user.id
-                                        do! sendText chatId $"Купон с таким штрихкодом уже есть в базе и ещё не истёк. Уже есть купон ID:{existingId}. Начни заново: /add"
+                                        do! sendText chatId (BotHelpers.duplicateBarcodeText existingId)
                                 else
                                     do! sendText chatId "Не хватает данных для добавления. Начни заново: /add"
                             | "addflow:cancel" ->

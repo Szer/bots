@@ -92,6 +92,12 @@ let formatOrdinalShort (n: int) =
         | _ -> "ый"
     $"{n}{suffix}"
 
+let undoHint couponId = $"Если нужно исправить действие, попроси в чате администратора выполнить /undo {couponId}."
+
+let duplicatePhotoText couponId = $"Этот купон уже был добавлен (та же фотография), ID:{couponId}. {undoHint couponId}"
+
+let duplicateBarcodeText couponId = $"Купон с таким штрихкодом уже есть в базе, ID:{couponId}. {undoHint couponId}"
+
 let parseInt (s: string) =
     match System.Int32.TryParse(s) with
     | true, v -> Some v

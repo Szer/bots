@@ -56,6 +56,7 @@ let buildBotConf () =
       ReminderRunOnStart = getSettingOr "REMINDER_RUN_ON_START" "false" |> bool.Parse
       AddCouponReminderLookbackDays = getSettingOr "ADD_COUPON_REMINDER_LOOKBACK_DAYS" "2" |> int
       OcrEnabled = getSettingOr "OCR_ENABLED" "false" |> bool.Parse
+      BarcodeReuseMonths = getSettingOr "COUPON_BARCODE_REUSE_MONTHS" "12" |> int
       OcrMaxFileSizeBytes = getSettingOr "OCR_MAX_FILE_SIZE_BYTES" (string (20L * 1024L * 1024L)) |> int64
       AzureOcrEndpoint = getSettingOr "DOCUMENT_INTELLIGENCE_ENDPOINT" (getEnvOr "DOCUMENT_INTELLIGENCE_ENDPOINT" "")
       AzureOcrKey = getEnvOr "DOCUMENT_INTELLIGENCE_KEY" ""
@@ -150,7 +151,7 @@ if botConfOptions.Value.TestMode then
     .AddSingleton<CallbackHandler>()
     .AddSingleton<DbService>(fun sp ->
         let opts = sp.GetRequiredService<IOptions<BotConfiguration>>()
-        DbService(connString, sp.GetRequiredService<TimeProvider>(), opts.Value.MaxTakenCoupons))
+        DbService(connString, sp.GetRequiredService<TimeProvider>(), opts))
     .AddSingleton<TelegramMembershipService>()
     .AddSingleton<DashboardService>(fun sp ->
         new DashboardService(connString, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ITelegramApi>()))
