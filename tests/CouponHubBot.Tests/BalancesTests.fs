@@ -44,14 +44,13 @@ type BalancesTests(fixture: DefaultCouponHubTestContainers) =
             )
         )
 
-    /// 20 zero-activity users, directly seeded (bypassing /add), so pagination tests always
-    /// have a guaranteed page 2 regardless of how many other test files have already run.
+    /// Seeds two full pages so their row widths can be compared in isolation.
     let seedFillerUsers () =
         fixture.Execute(
             """
 INSERT INTO "user" (id, username, first_name, created_at, updated_at)
 SELECT 900_000_000 + n, 'bal_filler_' || n, 'Filler' || n, NOW(), NOW()
-FROM generate_series(1, 20) AS n
+FROM generate_series(1, 30) AS n
 ON CONFLICT (id) DO NOTHING;
 """, null)
 
@@ -164,7 +163,7 @@ ON CONFLICT (id) DO NOTHING;
             Assert.True(statusMatch.Success, $"Status line not found in: {text}")
             let totalPages = int statusMatch.Groups[1].Value
             let userCount = int statusMatch.Groups[2].Value
-            Assert.True(userCount >= 25, "At least the 5 seeded + 20 filler users must be counted")
+            Assert.True(userCount >= 35, "The 5 seeded and 30 filler users must be counted")
             Assert.Equal(max 1 (int (ceil (float userCount / 15.0))), totalPages)
 
             // Worst debtor (takerPoor, -90000) must render before a smaller debtor (midUser, -30).
@@ -275,7 +274,7 @@ ON CONFLICT (id) DO NOTHING;
             let statusMatch = Regex.Match(reply.Value, @"Стр\. 1/(\d+)")
             Assert.True(statusMatch.Success, $"Status line not found in: {reply.Value}")
             let totalPages = int statusMatch.Groups[1].Value
-            Assert.True(totalPages > 1, "20 seeded filler users guarantee a page 2+")
+            Assert.True(totalPages > 1, "The seeded filler users fill two pages")
 
             do! fixture.ClearFakeCalls()
             let msgId = 555_444_333L
