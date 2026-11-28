@@ -382,6 +382,47 @@ ON CONFLICT (id) DO NOTHING;
             Assert.Contains("Баланс: 0 · 0€", whoisText.Value)
         }
 
+    [<Theory>]
+    [<InlineData(true)>]
+    [<InlineData(false)>]
+    let ``Voiding a held coupon cancels only the current reservation even after undo`` (adminVoids: bool) =
+        task {
+            do! fixture.TruncateCoupons()
+            let owner = Tg.user()
+            let holder = Tg.user()
+            let admin = Tg.user(id = adminId)
+            for user in [ owner; holder; admin ] do
+                do! fixture.SetChatMemberStatus(user.Id, "member")
+            let! _ = fixture.SendUpdate(Tg.dmPhotoWithCaption("/add 10 50 2026-01-25", owner))
+            let! id = fixture.QuerySingle<int>("SELECT id FROM coupon WHERE owner_id = @owner", {| owner = owner.Id |})
+            let command user text = fixture.SendUpdate(Tg.dmMessage(text, user))
+            let! _ = command holder $"/take {id}"
+            let! _ = command holder $"/return {id}"
+            let! _ = command holder $"/take {id}"
+            let! _ = command holder $"/return {id}"
+            let! _ = command owner $"/take {id}"
+            let! _ = command admin $"/undo {id}"
+            let! _ = command admin $"/undo {id}"
+            let! _ = command (if adminVoids then admin else owner) $"/void {id}"
+
+            let check () = task {
+                let! row = findRowAcrossPages admin "balance" holder.Id
+                Assert.Equal<string>([| "0"; "0"; "0"; "0" |], row.Value[4..7])
+                do! fixture.ClearFakeCalls()
+                let! _ = command admin $"/whois {holder.Id}"
+                let! _ = command holder "/stats"
+                let! messages = fixture.GetFakeCalls("sendMessage")
+                Assert.True(findCallWithText messages adminId "Взято: 0 · 0€")
+                Assert.True(findCallWithText messages holder.Id "Взято: 1 · Возвращено: 1")
+            }
+            do! check ()
+            let! _ = command admin $"/undo {id}"
+            do! check ()
+            let! _ = command holder $"/take {id}"
+            let! row = findRowAcrossPages admin "balance" holder.Id
+            Assert.Equal<string>([| "1"; "10" |], row.Value[4..5])
+        }
+
     [<Fact>]
     let ``Take-then-report nets the REPORTER's own taken bucket to zero in /balances and /whois`` () =
         task {

@@ -547,7 +547,7 @@ ORDER BY c.taken_at DESC NULLS LAST, c.id DESC;
             let sql =
                 """
 SELECT event_type, COUNT(*)::bigint AS count
-FROM coupon_event
+FROM coupon_accounting_event
 WHERE COALESCE(subject_user_id, user_id) = @user_id
 GROUP BY event_type;
 """
@@ -597,7 +597,7 @@ SELECT
      + COALESCE(SUM(c.value) FILTER (WHERE e.event_type = 'returned_reverted'), 0)
      - COALESCE(SUM(c.value) FILTER (WHERE e.event_type = 'reported'), 0)
      + COALESCE(SUM(c.value) FILTER (WHERE e.event_type = 'reported_reverted'), 0) AS taken_value
-FROM coupon_event e
+FROM coupon_accounting_event e
 JOIN coupon c ON c.id = e.coupon_id
 WHERE COALESCE(e.subject_user_id, e.user_id) = @user_id
   AND e.event_type IN ('added', 'added_reverted', 'taken', 'taken_reverted', 'returned', 'returned_reverted', 'reported', 'reported_reverted');
@@ -680,7 +680,7 @@ WITH added AS (
             + COALESCE(SUM(c.value) FILTER (WHERE e.event_type = 'returned_reverted'), 0)
             - COALESCE(SUM(c.value) FILTER (WHERE e.event_type = 'reported'), 0)
             + COALESCE(SUM(c.value) FILTER (WHERE e.event_type = 'reported_reverted'), 0) AS val
-    FROM coupon_event e
+    FROM coupon_accounting_event e
     JOIN coupon c ON c.id = e.coupon_id
     WHERE e.event_type IN ('taken', 'taken_reverted', 'returned', 'returned_reverted', 'reported', 'reported_reverted')
     GROUP BY COALESCE(e.subject_user_id, e.user_id)

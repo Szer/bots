@@ -116,7 +116,8 @@ VALUES (@couponId, @userId, @eventType, @at)
             do! addCoupon 20001L "2025-11-10"
                     [ 20001L, "added", "2025-11-04T10:00:00Z"
                       20002L, "taken", "2025-11-08T10:00:00Z"
-                      20001L, "voided", "2025-11-09T10:00:00Z" ]
+                      20001L, "voided", "2025-11-09T10:00:00Z"
+                      20005L, "voided_reverted", "2025-11-09T11:00:00Z" ]
             do! addCoupon 20001L "2025-11-10"
                     [ 20001L, "added", "2025-11-04T11:00:00Z"
                       20002L, "taken", "2025-11-09T10:00:00Z" ]
@@ -408,12 +409,12 @@ type DashboardTests(fixture: DashboardTestContainers) =
         task {
             let! body = snapshot 0
             let rowan = DashboardTestData.memberRow 20002L body
-            DashboardTestData.integer "takes" 5 rowan
-            DashboardTestData.number "takeDays" 2.4 rowan
+            DashboardTestData.integer "takes" 4 rowan
+            DashboardTestData.number "takeDays" 2.5 rowan
             DashboardTestData.integer "resolved" 3 rowan
             DashboardTestData.number "holdHours" 33.0 rowan
             DashboardTestData.integer "returns" 2 rowan
-            DashboardTestData.number "returnPct" 40.0 rowan
+            DashboardTestData.number "returnPct" 50.0 rowan
             DashboardTestData.number "returnHoldHours" 25.5 rowan
             DashboardTestData.number "returnDays" 2.0 rowan
             DashboardTestData.integer "heldDayLateReturns" 1 rowan
@@ -427,11 +428,11 @@ type DashboardTests(fixture: DashboardTestContainers) =
             DashboardTestData.number "addDays" 1.0 sky
             DashboardTestData.integer "lateAdds" 1 sky
             let community = body.GetProperty "community"
-            DashboardTestData.integer "takes" 7 community
-            DashboardTestData.number "takeDays" 2.43 community
+            DashboardTestData.integer "takes" 6 community
+            DashboardTestData.number "takeDays" 2.5 community
             DashboardTestData.integer "resolved" 5 community
             DashboardTestData.number "holdHours" 20.8 community
-            DashboardTestData.number "returnPct" 28.57 community
+            DashboardTestData.number "returnPct" 33.33 community
             DashboardTestData.integer "adds" 7 community
             DashboardTestData.number "addDays" 5.43 community
             DashboardTestData.integer "lateAdds" 2 community
@@ -455,7 +456,7 @@ type DashboardTests(fixture: DashboardTestContainers) =
             Assert.Equal(JsonValueKind.Null, community.GetProperty("returnPct").ValueKind)
             let! quarter = snapshot 90
             let community = quarter.GetProperty "community"
-            DashboardTestData.integer "takes" 7 community
+            DashboardTestData.integer "takes" 6 community
             DashboardTestData.integer "adds" 6 community
             DashboardTestData.number "addDays" 6.17 community
             DashboardTestData.integer "lateAdds" 1 community
