@@ -283,22 +283,25 @@ ON CONFLICT (photo_file_id) DO UPDATE SET raw_response = EXCLUDED.raw_response;
         return Option.ofNullable sponsor
     }
 
-    member _.UpsertUser(user: DbUser) =
+    member _.UpsertUser(user: DbUser, ?joinedAt: DateTime) =
         task {
             use! conn = openConn()
             //language=postgresql
             let sql =
                 """
-INSERT INTO "user" (id, username, first_name, last_name, created_at, updated_at)
-VALUES (@id, @username, @first_name, @last_name, @created_at, @updated_at)
+INSERT INTO "user" (id, username, first_name, last_name, created_at, updated_at, community_joined_at)
+VALUES (@id, @username, @first_name, @last_name, @created_at, @updated_at, @joinedAt)
 ON CONFLICT (id) DO UPDATE
 SET username   = EXCLUDED.username,
     first_name = EXCLUDED.first_name,
     last_name  = EXCLUDED.last_name,
+    community_joined_at = GREATEST(EXCLUDED.community_joined_at, "user".community_joined_at),
     updated_at = GREATEST(EXCLUDED.updated_at, "user".updated_at)
 RETURNING *;
 """
-            let! inserted = conn.QuerySingleAsync<DbUser>(sql, user)
+            let args = DynamicParameters(user)
+            args.Add("joinedAt", Option.toNullable joinedAt)
+            let! inserted = conn.QuerySingleAsync<DbUser>(sql, args)
             return inserted
         }
 

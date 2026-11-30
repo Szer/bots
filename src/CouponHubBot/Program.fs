@@ -53,6 +53,7 @@ let buildBotConf () =
         | "" -> null
         | v -> v
       ReminderHourDublin = getSettingOr "REMINDER_HOUR_DUBLIN" "10" |> int
+      InactivityStartDate = getSetting "INACTIVITY_START_DATE" |> Option.ofObj |> Option.map (fun date -> DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture))
       ReminderRunOnStart = getSettingOr "REMINDER_RUN_ON_START" "false" |> bool.Parse
       AddCouponReminderLookbackDays = getSettingOr "ADD_COUPON_REMINDER_LOOKBACK_DAYS" "2" |> int
       OcrEnabled = getSettingOr "OCR_ENABLED" "false" |> bool.Parse
@@ -161,6 +162,7 @@ if botConfOptions.Value.TestMode then
     .AddHostedService<WebhookRegistrationService>()
     .AddHostedService<BatchRecoveryService>()
     .AddSingleton<ReminderService>()
+    .AddSingleton<InactivityService>(fun sp -> InactivityService(connString, sp.GetRequiredService<_>(), sp.GetRequiredService<_>(), sp.GetRequiredService<_>(), sp.GetRequiredService<_>()))
     // Lease-gated (scheduled_job) so exactly one pod sends the reminder. SchedulerHostedService
     // needs `connString` directly (like DbService), so it's built via factory closure, not ctor DI.
     .AddSingleton<SchedulerHostedService>(fun sp ->
@@ -169,6 +171,7 @@ if botConfOptions.Value.TestMode then
             sp.GetRequiredService<TimeProvider>(),
             CouponScheduledJobs.jobDefinitions
                 (sp.GetRequiredService<ReminderService>())
+                (sp.GetRequiredService<InactivityService>())
                 (sp.GetRequiredService<IOptions<BotConfiguration>>())
                 (sp.GetRequiredService<TimeProvider>()),
             TimeSpan.FromMinutes 5.0,

@@ -17,6 +17,7 @@ type GitHubServiceIsConfiguredTests() =
           CommunityChatId = -1L
           TelegramApiBaseUrl = null
           ReminderHourDublin = 10
+          InactivityStartDate = None
           ReminderRunOnStart = false
           AddCouponReminderLookbackDays = 2
           OcrEnabled = false

@@ -150,6 +150,11 @@ taken → voided (owner void / admin void → notify taker)
 5. **Chat message retention cleanup** (daily):
    - Deletes `chat_message` records older than 1 year.
 
+## Weekly inactivity removals
+
+From `INACTIVITY_START_DATE`, the bot checks known members on Tuesdays at 10:00 Dublin time. Six weeks since joining or rejoining and no coupon added in the last six weeks qualifies a member for removal.
+The bot checks live membership, exempts Telegram administrators, owners, bots and configured feedback admins, and posts each confirmed removal in the group. Removed members can rejoin.
+
 ## Community Chat Monitoring
 
 The bot passively saves all content messages from the community group (`COMMUNITY_CHAT_ID`) to the `chat_message` table for analysis by the Product Manager agent.

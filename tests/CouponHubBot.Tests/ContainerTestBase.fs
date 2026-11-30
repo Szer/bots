@@ -14,7 +14,7 @@ module private CouponTestConfig =
     let fixedUtcNow = DateTimeOffset.Parse("2026-01-01T00:00:00Z", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal ||| DateTimeStyles.AdjustToUniversal)
     let fakeAzureAlias = "fake-azure-ocr"
 
-    let makeConfig (ocrEnabled: bool) : BotContainerConfig =
+    let makeConfig (ocrEnabled: bool) (clockStart: DateTimeOffset) : BotContainerConfig =
         { BotProject = "CouponHubBot"
           MigrationsSubdir = "coupon-hub-bot"
           DbName = "coupon_hub_bot"
@@ -30,15 +30,16 @@ module private CouponTestConfig =
               "TELEGRAM_API_URL", "http://fake-tg-api:8080"
               "GITHUB_TOKEN", ""
               "DOCUMENT_INTELLIGENCE_KEY", (if ocrEnabled then "fake-key" else "")
-              "BOT_FIXED_UTC_NOW", fixedUtcNow.ToString("o")
+              "BOT_FIXED_UTC_NOW", clockStart.ToString("o")
           ]
           PostgresImage = "postgres:17.10" }
 
 [<AbstractClass>]
-type CouponHubTestContainers(seedExpiringToday: bool, ocrEnabled: bool, ?instanceCount: int) =
-    inherit BotContainerBase(CouponTestConfig.makeConfig ocrEnabled, ?instanceCount = instanceCount)
+type CouponHubTestContainers(seedExpiringToday: bool, ocrEnabled: bool, ?instanceCount: int, ?clockStart: DateTimeOffset) =
+    inherit BotContainerBase(CouponTestConfig.makeConfig ocrEnabled (defaultArg clockStart CouponTestConfig.fixedUtcNow), ?instanceCount = instanceCount)
 
-    let fixedDate = CouponTestConfig.fixedUtcNow.UtcDateTime.Date
+    let clockStart = defaultArg clockStart CouponTestConfig.fixedUtcNow
+    let fixedDate = clockStart.UtcDateTime.Date
     let fixedDateIso = fixedDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
 
     override this.SeedDatabase(connString: string) =
@@ -99,8 +100,8 @@ VALUES (100, 'seed-photo', 10.00, 50.00, @expires_at::date, 'available');
     member _.CommunityChatId = CouponTestConfig.communityChatId
     member this.Bot = this.BotHttp
     member this.TelegramApi = this.FakeTgHttp
-    member _.FixedUtcNow = CouponTestConfig.fixedUtcNow
-    member _.FixedToday = DateOnly.FromDateTime(CouponTestConfig.fixedUtcNow.UtcDateTime)
+    member _.FixedUtcNow = clockStart
+    member _.FixedToday = DateOnly.FromDateTime(fixedDate)
 
     member this.QuerySingle<'t>(sql: string, param: obj) =
         task {
