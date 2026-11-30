@@ -8,7 +8,7 @@ open System.Threading.Tasks
 open Xunit
 
 type InactivityTestContainers() =
-    inherit CouponHubTestContainers(false, false, clockStart = DateTimeOffset(2026, 12, 1, 9, 55, 0, TimeSpan.Zero))
+    inherit CouponHubTestContainers(false, false, clockStart = DateTimeOffset(2026, 11, 25, 9, 55, 0, TimeSpan.Zero))
 
 type InactivityTests(fixture: InactivityTestContainers) =
     let advance (span: TimeSpan) = fixture.AdvanceBotClock(int span.TotalMilliseconds)
@@ -54,16 +54,16 @@ type InactivityTests(fixture: InactivityTestContainers) =
     let weeklyInactivityRemovesEligibleMembersAndRetriesGroupNotices () = task {
         do! fixture.Execute(
             """INSERT INTO "user"(id, created_at)
-               SELECT id, '2026-08-01'::timestamptz FROM unnest(ARRAY[900,7102,7103,7104,7105,7106,7111]) id;
-               INSERT INTO "user"(id, created_at) VALUES (7101, '2026-09-10'), (7107, '2026-11-01'), (7110, '2026-12-01');
+               SELECT id, '2026-08-01'::timestamptz FROM unnest(ARRAY[900,7102,7103,7104,7105,7106,7111,7112]) id;
+               INSERT INTO "user"(id, created_at) VALUES (7101, '2026-09-03'), (7107, '2026-11-01'), (7110, '2026-11-24');
                INSERT INTO coupon(owner_id, photo_file_id, value, min_check, expires_at, created_at)
-               VALUES (7102,'boundary',10,50,'2026-11-01','2026-09-09 09:00Z'),
-                      (7110,'short-window',10,50,'2026-12-08','2026-12-01');
+               VALUES (7102,'boundary',10,50,'2026-11-01','2026-09-02 09:00Z'),
+                      (7110,'short-window',10,50,'2026-12-01','2026-11-24');
                INSERT INTO chat_message(chat_id, message_id, user_id, created_at)
                VALUES (-42,1,7108,'2026-09-01'),(-43,2,7109,'2026-09-01');
                INSERT INTO community_invite_event(stream_id, stream_version, data, created_at) VALUES
                  ('coupon-invite:-42:900',1,'{"Case":"invite_link_redeemed","chatId":-42,"actorId":7111,"updateId":1,"sponsorId":900,"inviteId":"a"}','2026-11-01'),
-                 ('coupon-invite:-42:900',2,'{"Case":"invite_link_redeemed","chatId":-42,"actorId":7101,"updateId":2,"sponsorId":900,"inviteId":"b"}','2026-09-09 09:00Z'),
+                 ('coupon-invite:-42:900',2,'{"Case":"invite_link_redeemed","chatId":-42,"actorId":7101,"updateId":2,"sponsorId":900,"inviteId":"b"}','2026-09-02 09:00Z'),
                  ('coupon-invite:-42:7101',1,'{"Case":"invite_link_obtained","chatId":-42,"actorId":7101,"messageId":3,"sponsorId":7101,"inviteId":"c"}','2026-11-01'),
                  ('coupon-invite:-43:900',1,'{"Case":"invite_link_redeemed","chatId":-43,"actorId":7101,"updateId":4,"sponsorId":900,"inviteId":"d"}','2026-11-01');""", null) :> Task
         do! fixture.SetChatMemberStatus(7103L, "administrator")
@@ -78,9 +78,12 @@ type InactivityTests(fixture: InactivityTestContainers) =
         use _success = result.EnsureSuccessStatusCode()
 
         do! advance (TimeSpan.FromMinutes(5.0))
-        do! waitFor (completedOn "2026-12-01")
-        do! advance (TimeSpan.FromDays(6.0))
-        do! waitFor (completedOn "2026-12-07")
+        do! waitFor (completedOn "2026-11-25")
+        do! advance (TimeSpan.FromDays(5.0))
+        do! waitFor (completedOn "2026-11-30")
+        do! fixture.Execute(
+            """INSERT INTO coupon(owner_id, photo_file_id, value, min_check, expires_at, created_at)
+               VALUES (7112,'monday',10,50,'2026-12-31','2026-11-30 18:00Z')""", null) :> Task
         do! advance (TimeSpan.FromHours(23.0) + TimeSpan.FromMinutes(55.0))
         let! early = removedIds()
         Assert.Empty(early)
@@ -107,13 +110,13 @@ type InactivityTests(fixture: InactivityTestContainers) =
         do! configureInactivity false 104
         do! fixture.ClearFakeCalls()
         do! advance (TimeSpan.FromMinutes(65.0))
-        do! waitFor (completedOn "2026-12-08")
+        do! waitFor (completedOn "2026-12-01")
         let! pausedNotices = fixture.GetFakeCalls("sendMessage")
         Assert.False(FakeCallHelpers.findCallWithText pausedNotices fixture.CommunityChatId "исключён")
 
         do! configureInactivity true 104
         do! advance (TimeSpan.FromDays(1.0))
-        do! waitFor (completedOn "2026-12-09")
+        do! waitFor (completedOn "2026-12-02")
         let! repeats = removedIds()
         Assert.Empty(repeats)
         let! notices = fixture.GetFakeCalls("sendMessage")
@@ -125,21 +128,21 @@ type InactivityTests(fixture: InactivityTestContainers) =
         Assert.Equal(0, remainingWork)
         for id in first do do! fixture.SetChatMemberStatus(id, "left")
         do! advance (TimeSpan.FromDays(6.0) - TimeSpan.FromHours(2.0))
-        do! waitFor (completedOn "2026-12-15")
+        do! waitFor (completedOn "2026-12-08")
         let! longerWindow = removedIds()
         Assert.Empty(longerWindow)
 
         do! configureInactivity false 21
         do! advance (TimeSpan.FromDays(7.0))
-        do! waitFor (completedOn "2026-12-22")
+        do! waitFor (completedOn "2026-12-15")
         let! disabled = removedIds()
         Assert.Empty(disabled)
 
         do! configureInactivity true 21
         do! advance (TimeSpan.FromDays(7.0))
-        do! waitFor (completedOn "2026-12-29")
+        do! waitFor (completedOn "2026-12-22")
         let! nextWeek = removedIds()
-        Assert.Equal<int64[]>([|7102L; 7106L; 7107L; 7110L; 7111L|], nextWeek)
+        Assert.Equal<int64[]>([|7102L; 7106L; 7107L; 7110L; 7111L; 7112L|], nextWeek)
         let! shortNotices = fixture.GetFakeCalls("sendMessage")
         Assert.True(FakeCallHelpers.findCallWithText shortNotices fixture.CommunityChatId "За 21 день")
     }

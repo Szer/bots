@@ -19,7 +19,6 @@ type GitHubServiceIsConfiguredTests() =
           ReminderHourDublin = 10
           InactivityEnabled = false
           InactivityCutoffDays = 90
-          InactivityStartDate = None
           ReminderRunOnStart = false
           AddCouponReminderLookbackDays = 2
           OcrEnabled = false

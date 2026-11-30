@@ -115,13 +115,12 @@ type InactivityService(connString: string, tg: ITelegramApi, options: IOptions<B
         if config.InactivityEnabled then
             let now = localNow ()
             let runDate = DateOnly.FromDateTime(now)
-            let due = config.InactivityStartDate |> Option.exists (fun start -> runDate >= start)
             let chatId = config.CommunityChatId
             let cutoffDays = config.InactivityCutoffDays
             use conn = new NpgsqlConnection(connString)
             do! conn.OpenAsync()
             let mutable failed = 0
-            if due && cutoffDays <= runDate.DayNumber && now.DayOfWeek = DayOfWeek.Tuesday && now >= scheduledLocal now && now.Hour < 12 then
+            if cutoffDays <= runDate.DayNumber && now.DayOfWeek = DayOfWeek.Tuesday && now >= scheduledLocal now && now.Hour < 12 then
                 let cutoff = TimeZoneInfo.ConvertTimeToUtc((scheduledLocal now).AddDays(-(float cutoffDays)), dublin)
                 let! users = eligibleMembers conn None chatId runDate cutoff None
                 for userId in users do
