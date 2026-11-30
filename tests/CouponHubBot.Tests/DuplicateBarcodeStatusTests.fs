@@ -1,209 +1,99 @@
 namespace CouponHubBot.Tests
 
+open System.Net.Http
+open System.Threading.Tasks
+open BotInfra
 open BotTestInfra
 open Xunit
 open FakeCallHelpers
 open BatchTestHelpers
 
-/// Regression coverage for TryAddCoupon's primary duplicate-barcode check
-/// (DbService.fs, ~line 231): it used to ignore coupon.status entirely, so a
-/// voided or used coupon with a future expires_at permanently blocked
-/// re-adding the same barcode — contradicting coupon_barcode_active_uniq's
-/// partial-unique predicate (V18__coupon_reported_status.sql), which only
-/// covers status IN ('available', 'taken', 'reported'). Fixed by adding the
-/// same status filter already used by the sibling 23505 race-recovery
-/// lookup a few lines below in DbService.fs.
 type DuplicateBarcodeStatusTests(fixture: OcrCouponHubTestContainers) =
-
-    // Barcode is encoded in the filename; OCR/ZXing decodes it from the real image bytes.
     let fileName = "10_50_2026-01-17_2026-01-26_2706688198845.jpg"
     let barcode = "2706688198845"
-    // Matches this fixture image's own OCR-derived expires_at (2026-01-26).
-    let sameExpiresIso = "2026-01-26"
 
-    let getCouponCount () =
-        fixture.QuerySingle<int64>("SELECT COUNT(*)::bigint FROM coupon", null)
+    let prepare userId fileId = task {
+        do! fixture.SetChatMemberStatus(userId, "member")
+        do! fixture.SetTelegramFile(fileId, readImageBytes fileName)
+        do! fixture.SetAzureOcrResponse(200, readAzureCacheJson fileName)
+    }
 
-    /// Directly seeds an owner + a coupon row with a chosen status/expiry, bypassing
-    /// TryAddCoupon entirely — this is the pre-existing row the new add attempt will
-    /// (or won't) collide with.
-    let seedOwnerAndCoupon (ownerId: int64) (status: string) (expiresIso: string) =
-        task {
-            let! _ =
-                fixture.Execute(
-                    """
-INSERT INTO "user" (id, username, first_name, last_name, updated_at)
-VALUES (@owner_id, @username, 'Seed', NULL, now())
-ON CONFLICT (id) DO NOTHING
-""",
-                    {| owner_id = ownerId; username = $"seed_{ownerId}" |})
-            let! _ =
-                fixture.Execute(
-                    """
-INSERT INTO coupon (owner_id, photo_file_id, value, min_check, expires_at, barcode_text, status)
-VALUES (@owner_id, @photo_file_id, 10, 50, @expires_at::date, @barcode_text, @status)
-""",
-                    {| owner_id = ownerId
-                       photo_file_id = $"seed-photo-{ownerId}"
-                       expires_at = expiresIso
-                       barcode_text = barcode
-                       status = status |})
-            ()
-        }
+    let seed status (ageMonths: int) (expiry: string) = task {
+        do! fixture.TruncateCoupons()
+        let! _ = fixture.Execute(
+            """INSERT INTO "user" (id, first_name) VALUES (98001, 'Owner') ON CONFLICT DO NOTHING""", null)
+        return! fixture.QuerySingle<int>(
+            """INSERT INTO coupon(owner_id, photo_file_id, value, min_check, expires_at, barcode_text, status, created_at)
+               VALUES (98001, 'prior-photo', 10, 50, @expiry::date, @barcode, @status, now() - make_interval(months => @ageMonths))
+               RETURNING id""", {| expiry = expiry; barcode = barcode; status = status; ageMonths = ageMonths |})
+    }
 
-    [<Fact>]
-    let ``Voided coupon with future expiry does not block re-adding same barcode`` () =
-        task {
-            do! fixture.ClearFakeCalls()
-            do! fixture.TruncateCoupons()
-            do! seedOwnerAndCoupon 98001L "voided" sameExpiresIso
+    let upload (userId: int64) fileId expiry = task {
+        let user = Tg.user(id = userId)
+        use! response = fixture.SendUpdate(Tg.dmPhotoWithCaption($"/add 10 50 {expiry}", user, fileId = fileId))
+        %response.EnsureSuccessStatusCode()
+    }
 
-            let user = Tg.user(id = 6901L, username = "dup_status_voided", firstName = "Voided")
-            do! fixture.SetChatMemberStatus(user.Id, "member")
-
-            let fileId = "dup-status-voided"
-            do! fixture.SetTelegramFile(fileId, readImageBytes fileName)
-            do! fixture.SetAzureOcrResponse(200, readAzureCacheJson fileName)
-            let! _ = fixture.SendUpdate(Tg.dmPhotoWithCaption("", user, fileId = fileId))
-            do! fixture.ClearFakeCalls()
-            let! _ = fixture.SendUpdate(Tg.dmCallback("addflow:ocr:yes", user))
-
-            let! calls = fixture.GetFakeCalls("sendMessage")
-            Assert.True(findCallWithText calls user.Id "Добавлен купон",
-                "Expected the add to succeed despite the same barcode being on a voided coupon")
-
-            let! count = getCouponCount ()
-            Assert.Equal(2L, count)
-        }
+    [<Theory>]
+    [<InlineData("used", 11, "2025-01-01", true)>]
+    [<InlineData("voided", 11, "2025-01-01", true)>]
+    [<InlineData("available", 11, "2025-01-01", true)>]
+    [<InlineData("reported", 11, "2025-01-01", true)>]
+    [<InlineData("used", 12, "2025-01-01", false)>]
+    [<InlineData("voided", 13, "2025-01-01", false)>]
+    [<InlineData("available", 13, "2026-06-01", true)>]
+    [<InlineData("taken", 13, "2026-06-01", true)>]
+    [<InlineData("reported", 13, "2026-06-01", true)>]
+    member _.``Barcode reuse follows upload age and protects outstanding coupons``(status: string, ageMonths: int, expiry: string, blocked: bool) = task {
+        let! prior = seed status ageMonths expiry
+        do! prepare 6901L "new-photo"
+        do! fixture.ClearFakeCalls()
+        do! upload 6901L "new-photo" "2026-02-01"
+        let! calls = fixture.GetFakeCalls("sendMessage")
+        let! count = fixture.QuerySingle<int>("SELECT count(*)::int FROM coupon", null)
+        if blocked then
+            Assert.Equal(1, count)
+            Assert.True(findCallWithText calls 6901L $"/undo {prior}")
+        else
+            Assert.Equal(2, count)
+            Assert.True(findCallWithText calls 6901L "Добавлен купон")
+    }
 
     [<Fact>]
-    let ``Used coupon with future expiry does not block re-adding same barcode`` () =
-        task {
-            do! fixture.ClearFakeCalls()
-            do! fixture.TruncateCoupons()
-            do! seedOwnerAndCoupon 98002L "used" sameExpiresIso
-
-            let user = Tg.user(id = 6902L, username = "dup_status_used", firstName = "Used")
-            do! fixture.SetChatMemberStatus(user.Id, "member")
-
-            let fileId = "dup-status-used"
-            do! fixture.SetTelegramFile(fileId, readImageBytes fileName)
-            do! fixture.SetAzureOcrResponse(200, readAzureCacheJson fileName)
-            let! _ = fixture.SendUpdate(Tg.dmPhotoWithCaption("", user, fileId = fileId))
-            do! fixture.ClearFakeCalls()
-            let! _ = fixture.SendUpdate(Tg.dmCallback("addflow:ocr:yes", user))
-
-            let! calls = fixture.GetFakeCalls("sendMessage")
-            Assert.True(findCallWithText calls user.Id "Добавлен купон",
-                "Expected the add to succeed despite the same barcode being on a used coupon")
-
-            let! count = getCouponCount ()
-            Assert.Equal(2L, count)
+    member _.``Changing the barcode window takes effect on reload``() = task {
+        let setMonths (months: int) = task {
+            let! _ = fixture.Execute("UPDATE bot_setting SET value=@value WHERE key='COUPON_BARCODE_REUSE_MONTHS'", {| value = string months |})
+            use body = new StringContent("")
+            use! response = fixture.Bot.PostAsync("/reload-settings", body)
+            %response.EnsureSuccessStatusCode()
         }
+        let! prior = seed "used" 3 "2025-01-01"
+        do! prepare 6902L "window-photo"
+        do! fixture.ClearFakeCalls()
+        do! upload 6902L "window-photo" "2026-02-01"
+        let! before = fixture.GetFakeCalls("sendMessage")
+        Assert.True(findCallWithText before 6902L $"/undo {prior}")
+        do! setMonths 1
+        try
+            do! upload 6902L "window-photo" "2026-02-01"
+            let! after = fixture.GetFakeCalls("sendMessage")
+            Assert.True(findCallWithText after 6902L "Добавлен купон")
+        with error ->
+            do! setMonths 12
+            return raise error
+        do! setMonths 12
+    }
 
     [<Fact>]
-    let ``Available coupon with same barcode still blocks add`` () =
-        task {
-            do! fixture.ClearFakeCalls()
-            do! fixture.TruncateCoupons()
-            do! seedOwnerAndCoupon 98003L "available" sameExpiresIso
-
-            let user = Tg.user(id = 6903L, username = "dup_status_available", firstName = "Avail")
-            do! fixture.SetChatMemberStatus(user.Id, "member")
-
-            let fileId = "dup-status-available"
-            do! fixture.SetTelegramFile(fileId, readImageBytes fileName)
-            do! fixture.SetAzureOcrResponse(200, readAzureCacheJson fileName)
-            let! _ = fixture.SendUpdate(Tg.dmPhotoWithCaption("", user, fileId = fileId))
-            do! fixture.ClearFakeCalls()
-            let! _ = fixture.SendUpdate(Tg.dmCallback("addflow:ocr:yes", user))
-
-            let! calls = fixture.GetFakeCalls("sendMessage")
-            Assert.True(findCallWithText calls user.Id "уже есть в базе",
-                "Expected the add to still be rejected as a duplicate barcode (available coupon)")
-
-            let! count = getCouponCount ()
-            Assert.Equal(1L, count)
-        }
-
-    [<Fact>]
-    let ``Taken coupon with same barcode still blocks add`` () =
-        task {
-            do! fixture.ClearFakeCalls()
-            do! fixture.TruncateCoupons()
-            do! seedOwnerAndCoupon 98004L "taken" sameExpiresIso
-
-            let user = Tg.user(id = 6904L, username = "dup_status_taken", firstName = "Taken")
-            do! fixture.SetChatMemberStatus(user.Id, "member")
-
-            let fileId = "dup-status-taken"
-            do! fixture.SetTelegramFile(fileId, readImageBytes fileName)
-            do! fixture.SetAzureOcrResponse(200, readAzureCacheJson fileName)
-            let! _ = fixture.SendUpdate(Tg.dmPhotoWithCaption("", user, fileId = fileId))
-            do! fixture.ClearFakeCalls()
-            let! _ = fixture.SendUpdate(Tg.dmCallback("addflow:ocr:yes", user))
-
-            let! calls = fixture.GetFakeCalls("sendMessage")
-            Assert.True(findCallWithText calls user.Id "уже есть в базе",
-                "Expected the add to still be rejected as a duplicate barcode (taken coupon)")
-
-            let! count = getCouponCount ()
-            Assert.Equal(1L, count)
-        }
-
-    [<Fact>]
-    let ``Reported coupon with same barcode still blocks add`` () =
-        task {
-            do! fixture.ClearFakeCalls()
-            do! fixture.TruncateCoupons()
-            do! seedOwnerAndCoupon 98005L "reported" sameExpiresIso
-
-            let user = Tg.user(id = 6905L, username = "dup_status_reported", firstName = "Reported")
-            do! fixture.SetChatMemberStatus(user.Id, "member")
-
-            let fileId = "dup-status-reported"
-            do! fixture.SetTelegramFile(fileId, readImageBytes fileName)
-            do! fixture.SetAzureOcrResponse(200, readAzureCacheJson fileName)
-            let! _ = fixture.SendUpdate(Tg.dmPhotoWithCaption("", user, fileId = fileId))
-            do! fixture.ClearFakeCalls()
-            let! _ = fixture.SendUpdate(Tg.dmCallback("addflow:ocr:yes", user))
-
-            let! calls = fixture.GetFakeCalls("sendMessage")
-            Assert.True(findCallWithText calls user.Id "уже есть в базе",
-                "Expected the add to still be rejected as a duplicate barcode (reported coupon)")
-
-            let! count = getCouponCount ()
-            Assert.Equal(1L, count)
-        }
-
-    /// Pins the deliberate divergence from coupon_barcode_active_uniq's exact-expiry
-    /// match: the primary check keeps `expires_at >= @today` (any future date), not
-    /// exact equality, so it still catches the same barcode re-added under a
-    /// different future expiry — the index alone would not block this case.
-    [<Fact>]
-    let ``Active coupon with a different future expires_at for same barcode still blocks add`` () =
-        task {
-            do! fixture.ClearFakeCalls()
-            do! fixture.TruncateCoupons()
-            // Pre-existing row expires far later than the new add's own OCR-derived
-            // date (2026-01-26) — an exact-match check (like the unique index) would
-            // NOT see these as colliding, but the primary check's `>=` breadth does.
-            do! seedOwnerAndCoupon 98006L "available" "2026-06-01"
-
-            let user = Tg.user(id = 6906L, username = "dup_status_diff_expiry", firstName = "DiffExp")
-            do! fixture.SetChatMemberStatus(user.Id, "member")
-
-            let fileId = "dup-status-diff-expiry"
-            do! fixture.SetTelegramFile(fileId, readImageBytes fileName)
-            do! fixture.SetAzureOcrResponse(200, readAzureCacheJson fileName)
-            let! _ = fixture.SendUpdate(Tg.dmPhotoWithCaption("", user, fileId = fileId))
-            do! fixture.ClearFakeCalls()
-            let! _ = fixture.SendUpdate(Tg.dmCallback("addflow:ocr:yes", user))
-
-            let! calls = fixture.GetFakeCalls("sendMessage")
-            Assert.True(findCallWithText calls user.Id "уже есть в базе",
-                "Expected the broader >= @today check to still reject a same-barcode add under a different future expiry")
-
-            let! count = getCouponCount ()
-            Assert.Equal(1L, count)
-        }
+    member _.``Concurrent uploads of one barcode with different expiry dates grant one addition``() = task {
+        do! fixture.TruncateCoupons()
+        do! prepare 6903L "first-photo"
+        do! prepare 6904L "second-photo"
+        do! fixture.ClearFakeCalls()
+        do! Task.WhenAll(upload 6903L "first-photo" "2026-02-01", upload 6904L "second-photo" "2026-03-01") |> taskIgnore
+        let! id = fixture.QuerySingle<int>("SELECT id FROM coupon WHERE barcode_text=@barcode", {| barcode = barcode |})
+        let! adds = fixture.QuerySingle<int>("SELECT count(*)::int FROM coupon_event WHERE event_type='added'", null)
+        Assert.Equal(1, adds)
+        let! calls = fixture.GetFakeCalls("sendMessage")
+        Assert.True(findCallWithText calls 6903L $"/undo {id}" || findCallWithText calls 6904L $"/undo {id}")
+    }
