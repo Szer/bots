@@ -154,7 +154,8 @@ taken → voided (owner void / admin void → notify taker)
 
 With `INACTIVITY_ENABLED=true`, checks run on Tuesdays at 10:00 Dublin time from `INACTIVITY_START_DATE`. Setting the flag to `false` pauses removals and group notices until re-enabled.
 `INACTIVITY_CUTOFF_DAYS` sets both the minimum time since joining or rejoining and the window for coupon additions. It accepts positive whole days and defaults to 42.
-The bot checks live membership, exempts Telegram administrators, owners, bots and configured feedback admins, and posts each confirmed removal in the group. Removed members can rejoin.
+When the bot observes a join, the grace period starts at the timestamp Telegram reports. For legacy members with no recorded join, the earliest user record or community message establishes the start.
+The bot checks live membership, exempts Telegram administrators, owners, bots and configured feedback admins, and posts each confirmed removal in the group. Removed members can rejoin. Pending notices survive restarts, and the next enabled job clears delivered notices from earlier dates.
 
 ## Community Chat Monitoring
 

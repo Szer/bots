@@ -23,8 +23,35 @@ type InactivityService(connString: string, tg: ITelegramApi, options: IOptions<B
     let localNow () = TimeZoneInfo.ConvertTimeFromUtc(time.GetUtcNow().UtcDateTime, dublin)
     let scheduledLocal (today: DateTime) = today.Date.AddHours(10)
 
+    let eligibleMembers (conn: NpgsqlConnection) (tx: NpgsqlTransaction option) (chatId: int64)
+                        (day: DateOnly) (cutoff: DateTime) (userId: int64 option) =
+        conn.QueryAsync<int64>(
+            """WITH sightings AS (
+                   SELECT id, created_at FROM "user"
+                   UNION ALL
+                   SELECT user_id, created_at FROM chat_message WHERE chat_id = @chat AND user_id > 0
+               ), latest_join AS (
+                   SELECT (data->>'actorId')::bigint AS member_id, MAX(created_at) AS occurred_at
+                   FROM community_invite_event
+                   WHERE (data->>'chatId')::bigint = @chat
+                     AND event_type IN ('invite_link_redeemed', 'community_member_joined')
+                   GROUP BY (data->>'actorId')::bigint
+               )
+               SELECT m.id FROM sightings m LEFT JOIN latest_join j ON j.member_id = m.id
+               WHERE (@userId::bigint IS NULL OR m.id = @userId)
+                 AND m.id <> ALL(@admins)
+                 AND NOT EXISTS (
+                     SELECT 1 FROM coupon WHERE owner_id = m.id AND created_at >= @cutoff)
+                 AND NOT EXISTS (
+                     SELECT 1 FROM inactivity_removal
+                     WHERE chat_id = @chat AND user_id = m.id AND run_date = @day)
+               GROUP BY m.id, j.occurred_at
+               HAVING COALESCE(j.occurred_at, MIN(m.created_at)) <= @cutoff
+               ORDER BY m.id""",
+            {| chat = chatId; day = day; cutoff = cutoff; userId = Option.toNullable userId
+               admins = options.Value.FeedbackAdminIds |}, Option.toObj tx)
+
     let removeIfInactive (conn: NpgsqlConnection) (chatId: int64) (userId: int64) (runDate: DateOnly) (cutoff: DateTime) (cutoffDays: int) = task {
-        let args = {| chat = chatId; user = userId; day = runDate; cutoff = cutoff |}
         let! status = tg.Call(Req.GetChatMember.Make(chatId, userId))
         match status with
         | Error e when e.ErrorCode = 400 && e.Description.Contains("user not found", StringComparison.OrdinalIgnoreCase) -> ()
@@ -45,11 +72,9 @@ type InactivityService(connString: string, tg: ITelegramApi, options: IOptions<B
                        SELECT id FROM "user" WHERE id=@user FOR UPDATE;""",
                     {| user = userId; username = Option.toObj user.Username; firstName = user.FirstName
                        lastName = Option.toObj user.LastName |}, tx) |> taskIgnore
-                let! eligible = conn.QuerySingleAsync<bool>(
-                    """SELECT EXISTS (SELECT 1 FROM inactive_coupon_members(@chat, @cutoff) WHERE user_id=@user)
-                          AND NOT EXISTS (SELECT 1 FROM inactivity_removal WHERE chat_id=@chat AND user_id=@user AND run_date=@day)""", args, tx)
+                let! eligible = eligibleMembers conn (Some tx) chatId runDate cutoff (Some userId)
                 let current = options.Value
-                if eligible && current.InactivityEnabled && current.InactivityCutoffDays = cutoffDays then
+                if Seq.contains userId eligible && current.InactivityEnabled && current.InactivityCutoffDays = cutoffDays then
                     // Telegram's default unbanChatMember removes a current member and allows rejoining.
                     let! removed = tg.CallExn(Req.UnbanChatMember.Make(chatId, userId, onlyIfBanned = false))
                     if not removed then failwith "Telegram did not confirm the inactivity removal"
@@ -58,7 +83,8 @@ type InactivityService(connString: string, tg: ITelegramApi, options: IOptions<B
                         """INSERT INTO inactivity_removal (chat_id, user_id, run_date, display_name, cutoff_days)
                            VALUES (@chat, @user, @day, @name, @cutoffDays)""",
                         {| chat = chatId; user = userId; day = runDate; name = name; cutoffDays = cutoffDays |}, tx) |> taskIgnore
-                    do! conn.ExecuteAsync("DELETE FROM community_membership_cache WHERE chat_id=@chat AND user_id=@user", args, tx) |> taskIgnore
+                    do! conn.ExecuteAsync("DELETE FROM community_membership_cache WHERE chat_id=@chat AND user_id=@user",
+                                          {| chat = chatId; user = userId |}, tx) |> taskIgnore
                 do! tx.CommitAsync()
     }
 
@@ -97,10 +123,7 @@ type InactivityService(connString: string, tg: ITelegramApi, options: IOptions<B
             let mutable failed = 0
             if due && cutoffDays <= runDate.DayNumber && now.DayOfWeek = DayOfWeek.Tuesday && now >= scheduledLocal now && now.Hour < 12 then
                 let cutoff = TimeZoneInfo.ConvertTimeToUtc((scheduledLocal now).AddDays(-(float cutoffDays)), dublin)
-                let! users = conn.QueryAsync<int64>(
-                    """SELECT user_id FROM inactive_coupon_members(@chat, @cutoff)
-                       WHERE user_id <> ALL(@admins) ORDER BY user_id""",
-                    {| chat = chatId; cutoff = cutoff; admins = config.FeedbackAdminIds |})
+                let! users = eligibleMembers conn None chatId runDate cutoff None
                 for userId in users do
                     try
                         if options.Value.InactivityEnabled then
@@ -109,5 +132,8 @@ type InactivityService(connString: string, tg: ITelegramApi, options: IOptions<B
                         failed <- failed + 1
                         logger.LogError(ex, "Could not check or remove inactive coupon member {UserId}", userId)
             do! sendPending conn chatId
+            do! conn.ExecuteAsync(
+                "DELETE FROM inactivity_removal WHERE chat_id = @chat AND notified AND run_date < @day",
+                {| chat = chatId; day = runDate |}) |> taskIgnore
             if failed > 0 then failwith $"Inactivity check failed for {failed} accounts"
     }
