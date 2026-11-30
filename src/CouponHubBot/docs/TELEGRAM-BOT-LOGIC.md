@@ -152,7 +152,8 @@ taken → voided (owner void / admin void → notify taker)
 
 ## Weekly inactivity removals
 
-From `INACTIVITY_START_DATE`, the bot checks known members on Tuesdays at 10:00 Dublin time. Six weeks since joining or rejoining and no coupon added in the last six weeks qualifies a member for removal.
+With `INACTIVITY_ENABLED=true`, checks run on Tuesdays at 10:00 Dublin time from `INACTIVITY_START_DATE`. Setting the flag to `false` pauses removals and group notices until re-enabled.
+`INACTIVITY_CUTOFF_DAYS` sets both the minimum time since joining or rejoining and the window for coupon additions. It accepts positive whole days and defaults to 42.
 The bot checks live membership, exempts Telegram administrators, owners, bots and configured feedback admins, and posts each confirmed removal in the group. Removed members can rejoin.
 
 ## Community Chat Monitoring

@@ -11,6 +11,8 @@ type BotConfiguration =
       CommunityChatId: int64
       TelegramApiBaseUrl: string | null
       ReminderHourDublin: int
+      InactivityEnabled: bool
+      InactivityCutoffDays: int
       InactivityStartDate: DateOnly option
       ReminderRunOnStart: bool
       /// bot_setting `ADD_COUPON_REMINDER_LOOKBACK_DAYS` — how many days in a row the

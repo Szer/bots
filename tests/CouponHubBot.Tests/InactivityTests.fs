@@ -28,6 +28,18 @@ type InactivityTests(fixture: InactivityTestContainers) =
             """SELECT coalesce(last_completed_at::date = @day::date, false)
                FROM scheduled_job WHERE job_name='community_inactivity'""", {| day = day |})
 
+    let configureInactivity (enabled: bool) (days: int) = task {
+        let! updated = fixture.Execute(
+            """UPDATE bot_setting SET value = CASE key WHEN 'INACTIVITY_ENABLED' THEN @enabled ELSE @days END
+               WHERE key IN ('INACTIVITY_ENABLED', 'INACTIVITY_CUTOFF_DAYS')""",
+            {| enabled = string enabled; days = string days |})
+        Assert.Equal(2, updated)
+        use content = new Net.Http.StringContent("")
+        use! response = fixture.Bot.PostAsync("/reload-settings", content)
+        use _success = response.EnsureSuccessStatusCode()
+        ()
+    }
+
     let removedIds () = task {
         let! calls = fixture.GetFakeCalls("unbanChatMember")
         return calls |> Array.map (fun c ->
@@ -43,9 +55,10 @@ type InactivityTests(fixture: InactivityTestContainers) =
         do! fixture.Execute(
             """INSERT INTO "user"(id, created_at)
                SELECT id, '2026-08-01'::timestamptz FROM unnest(ARRAY[900,7101,7102,7103,7104,7105,7106]) id;
-               INSERT INTO "user"(id, created_at) VALUES (7107, '2026-11-01');
+               INSERT INTO "user"(id, created_at) VALUES (7107, '2026-11-01'), (7110, '2026-12-01');
                INSERT INTO coupon(owner_id, photo_file_id, value, min_check, expires_at, created_at)
-               VALUES (7102,'boundary',10,50,'2026-11-01','2026-10-27 10:00Z');
+               VALUES (7102,'boundary',10,50,'2026-11-01','2026-10-27 10:00Z'),
+                      (7110,'short-window',10,50,'2026-12-08','2026-12-01');
                INSERT INTO chat_message(chat_id, message_id, user_id, created_at)
                VALUES (-42,1,7108,'2026-09-01'),(-43,2,7109,'2026-09-01');""", null) :> Task
         do! fixture.SetChatMemberStatus(7103L, "administrator")
@@ -86,20 +99,42 @@ type InactivityTests(fixture: InactivityTestContainers) =
         let! first = removedIds()
         Assert.Equal<int64[]>([|7101L; 7108L|], first)
         do! fixture.SetMethodError("sendMessage", false)
+        do! configureInactivity false 56
         do! fixture.ClearFakeCalls()
         do! advance (TimeSpan.FromMinutes(65.0))
         do! waitFor (completedOn "2026-12-08")
+        let! pausedNotices = fixture.GetFakeCalls("sendMessage")
+        Assert.False(FakeCallHelpers.findCallWithText pausedNotices fixture.CommunityChatId "исключён")
+
+        do! configureInactivity true 56
+        do! advance (TimeSpan.FromDays(1.0))
+        do! waitFor (completedOn "2026-12-09")
         let! repeats = removedIds()
         Assert.Empty(repeats)
         let! notices = fixture.GetFakeCalls("sendMessage")
         for id in first do
             Assert.True(FakeCallHelpers.findCallWithText notices fixture.CommunityChatId $"tg://user?id={id}")
+        Assert.True(FakeCallHelpers.findCallWithText notices fixture.CommunityChatId "За 42 дня")
 
         for id in first do do! fixture.SetChatMemberStatus(id, "left")
-        do! advance (TimeSpan.FromDays(7.0) - TimeSpan.FromHours(2.0))
+        do! advance (TimeSpan.FromDays(6.0) - TimeSpan.FromHours(2.0))
         do! waitFor (completedOn "2026-12-15")
+        let! longerWindow = removedIds()
+        Assert.Empty(longerWindow)
+
+        do! configureInactivity false 21
+        do! advance (TimeSpan.FromDays(7.0))
+        do! waitFor (completedOn "2026-12-22")
+        let! disabled = removedIds()
+        Assert.Empty(disabled)
+
+        do! configureInactivity true 21
+        do! advance (TimeSpan.FromDays(7.0))
+        do! waitFor (completedOn "2026-12-29")
         let! nextWeek = removedIds()
-        Assert.Equal<int64[]>([|7102L; 7106L; 7107L|], nextWeek)
+        Assert.Equal<int64[]>([|7102L; 7106L; 7107L; 7110L|], nextWeek)
+        let! shortNotices = fixture.GetFakeCalls("sendMessage")
+        Assert.True(FakeCallHelpers.findCallWithText shortNotices fixture.CommunityChatId "За 21 день")
     }
 
     interface IClassFixture<InactivityTestContainers>
