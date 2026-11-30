@@ -125,6 +125,15 @@ VALUES (@couponId, @userId, @eventType, @at)
                       20002L, "taken", "2025-11-09T11:00:00Z"
                       20002L, "returned", "2025-11-10T12:00:00Z" ]
             do! addCoupon 20003L "2025-07-03" [ 20003L, "added", "2025-07-01T23:30:00Z" ]
+            do! conn.ExecuteAsync(
+                """
+INSERT INTO coupon (owner_id, photo_file_id, value, min_check, status, valid_from, expires_at, taken_by)
+VALUES (20001, 'available-today', 10, 50, 'available', '2026-01-01', '2026-01-01', NULL),
+       (20001, 'available-later', 10, 50, 'available', '2026-01-02', '2026-01-03', NULL),
+       (20001, 'held', 10, 50, 'taken', NULL, '2026-01-02', 20002),
+       (20001, 'held-expired', 10, 50, 'taken', NULL, '2025-12-31', 20003),
+       (20001, 'used', 10, 50, 'used', NULL, '2026-01-02', 20002)
+                """) :> Task
         } :> Task
 
 type DashboardDefaultFlagTests(fixture: DefaultCouponHubTestContainers) =
@@ -454,6 +463,10 @@ type DashboardTests(fixture: DashboardTestContainers) =
             Assert.Equal(JsonValueKind.Null, community.GetProperty("takeDays").ValueKind)
             Assert.Equal(JsonValueKind.Null, community.GetProperty("returnPct").ValueKind)
             let! quarter = snapshot 90
+            for body in [ recent; quarter ] do
+                let inventory = body.GetProperty "inventory"
+                DashboardTestData.integer "available" 1 inventory
+                DashboardTestData.integer "taken" 2 inventory
             let community = quarter.GetProperty "community"
             DashboardTestData.integer "takes" 7 community
             DashboardTestData.integer "adds" 6 community

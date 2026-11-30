@@ -35,10 +35,16 @@ type DashboardRow =
       LateAdds: int
       LateAddPct: Nullable<float> }
 
+[<CLIMutable>]
+type DashboardInventory =
+    { Available: int
+      Taken: int }
+
 type DashboardSnapshot =
     { AsOf: DateTimeOffset
       RefreshAfter: DateTimeOffset
       PeriodDays: int
+      Inventory: DashboardInventory
       Community: DashboardRow
       Members: DashboardRow array }
 
@@ -92,12 +98,16 @@ WHERE token_hash = @hash AND expires_at > @now AND community_id = @communityId
                 | _ ->
                     let startAt = if days = 0 then DateTimeOffset.UnixEpoch else now.AddDays(-float days)
                     use conn = new NpgsqlConnection(connString)
-                    let! rows = conn.QueryAsync<DashboardRow>(statsSql, {| start_at = startAt; end_at = now |}, commandTimeout = 10)
+                    use! results = conn.QueryMultipleAsync(statsSql,
+                        {| start_at = startAt; end_at = now; today = DateOnly.FromDateTime(now.UtcDateTime) |}, commandTimeout = 10)
+                    let! inventory = results.ReadSingleAsync<DashboardInventory>()
+                    let! rows = results.ReadAsync<DashboardRow>()
                     let rows = Seq.toArray rows
                     let snapshot =
                         { AsOf = now
                           RefreshAfter = now.AddMinutes 15.0
                           PeriodDays = days
+                          Inventory = inventory
                           Community = rows |> Array.find (fun r -> r.Community)
                           Members = rows |> Array.filter (fun r -> not r.Community) }
                     snapshots[days] <- snapshot
