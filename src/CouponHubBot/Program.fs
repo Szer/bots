@@ -54,7 +54,7 @@ let buildBotConf () =
         | v -> v
       ReminderHourDublin = getSettingOr "REMINDER_HOUR_DUBLIN" "10" |> int
       InactivityEnabled = getSettingOr "INACTIVITY_ENABLED" "false" |> bool.Parse
-      InactivityCutoffDays = getSettingOr "INACTIVITY_CUTOFF_DAYS" "42" |> int
+      InactivityCutoffDays = getSettingOr "INACTIVITY_CUTOFF_DAYS" "90" |> int
       InactivityStartDate = getSetting "INACTIVITY_START_DATE" |> Option.ofObj |> Option.map (fun date -> DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture))
       ReminderRunOnStart = getSettingOr "REMINDER_RUN_ON_START" "false" |> bool.Parse
       AddCouponReminderLookbackDays = getSettingOr "ADD_COUPON_REMINDER_LOOKBACK_DAYS" "2" |> int

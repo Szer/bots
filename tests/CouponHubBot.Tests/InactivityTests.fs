@@ -55,15 +55,15 @@ type InactivityTests(fixture: InactivityTestContainers) =
         do! fixture.Execute(
             """INSERT INTO "user"(id, created_at)
                SELECT id, '2026-08-01'::timestamptz FROM unnest(ARRAY[900,7102,7103,7104,7105,7106,7111]) id;
-               INSERT INTO "user"(id, created_at) VALUES (7101, '2026-10-28'), (7107, '2026-11-01'), (7110, '2026-12-01');
+               INSERT INTO "user"(id, created_at) VALUES (7101, '2026-09-10'), (7107, '2026-11-01'), (7110, '2026-12-01');
                INSERT INTO coupon(owner_id, photo_file_id, value, min_check, expires_at, created_at)
-               VALUES (7102,'boundary',10,50,'2026-11-01','2026-10-27 10:00Z'),
+               VALUES (7102,'boundary',10,50,'2026-11-01','2026-09-09 09:00Z'),
                       (7110,'short-window',10,50,'2026-12-08','2026-12-01');
                INSERT INTO chat_message(chat_id, message_id, user_id, created_at)
                VALUES (-42,1,7108,'2026-09-01'),(-43,2,7109,'2026-09-01');
                INSERT INTO community_invite_event(stream_id, stream_version, data, created_at) VALUES
                  ('coupon-invite:-42:900',1,'{"Case":"invite_link_redeemed","chatId":-42,"actorId":7111,"updateId":1,"sponsorId":900,"inviteId":"a"}','2026-11-01'),
-                 ('coupon-invite:-42:900',2,'{"Case":"invite_link_redeemed","chatId":-42,"actorId":7101,"updateId":2,"sponsorId":900,"inviteId":"b"}','2026-10-27 10:00Z'),
+                 ('coupon-invite:-42:900',2,'{"Case":"invite_link_redeemed","chatId":-42,"actorId":7101,"updateId":2,"sponsorId":900,"inviteId":"b"}','2026-09-09 09:00Z'),
                  ('coupon-invite:-42:7101',1,'{"Case":"invite_link_obtained","chatId":-42,"actorId":7101,"messageId":3,"sponsorId":7101,"inviteId":"c"}','2026-11-01'),
                  ('coupon-invite:-43:900',1,'{"Case":"invite_link_redeemed","chatId":-43,"actorId":7101,"updateId":4,"sponsorId":900,"inviteId":"d"}','2026-11-01');""", null) :> Task
         do! fixture.SetChatMemberStatus(7103L, "administrator")
@@ -104,14 +104,14 @@ type InactivityTests(fixture: InactivityTestContainers) =
         let! first = removedIds()
         Assert.Equal<int64[]>([|7101L; 7108L|], first)
         do! fixture.SetMethodError("sendMessage", false)
-        do! configureInactivity false 56
+        do! configureInactivity false 104
         do! fixture.ClearFakeCalls()
         do! advance (TimeSpan.FromMinutes(65.0))
         do! waitFor (completedOn "2026-12-08")
         let! pausedNotices = fixture.GetFakeCalls("sendMessage")
         Assert.False(FakeCallHelpers.findCallWithText pausedNotices fixture.CommunityChatId "исключён")
 
-        do! configureInactivity true 56
+        do! configureInactivity true 104
         do! advance (TimeSpan.FromDays(1.0))
         do! waitFor (completedOn "2026-12-09")
         let! repeats = removedIds()
@@ -119,7 +119,7 @@ type InactivityTests(fixture: InactivityTestContainers) =
         let! notices = fixture.GetFakeCalls("sendMessage")
         for id in first do
             Assert.True(FakeCallHelpers.findCallWithText notices fixture.CommunityChatId $"tg://user?id={id}")
-        Assert.True(FakeCallHelpers.findCallWithText notices fixture.CommunityChatId "За 42 дня")
+        Assert.True(FakeCallHelpers.findCallWithText notices fixture.CommunityChatId "За 90 дней")
 
         let! remainingWork = fixture.QuerySingle<int>("SELECT count(*)::int FROM inactivity_removal", null)
         Assert.Equal(0, remainingWork)

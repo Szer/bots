@@ -1,7 +1,7 @@
 INSERT INTO bot_setting (key, value, type, feature_group, description)
 VALUES ('INACTIVITY_START_DATE', '2026-12-08', 'FREE_FORM', 'COMMUNITY', 'First Dublin date for Tuesday inactivity removals'),
        ('INACTIVITY_ENABLED', 'true', 'FEATURE_FLAG', 'COMMUNITY', 'Run inactivity removals and send their group notices'),
-       ('INACTIVITY_CUTOFF_DAYS', '42', 'FREE_FORM', 'COMMUNITY', 'Minimum membership duration and coupon lookback in days');
+       ('INACTIVITY_CUTOFF_DAYS', '90', 'FREE_FORM', 'COMMUNITY', 'Minimum membership duration and coupon lookback in days');
 
 ALTER TABLE bot_setting ADD CONSTRAINT inactivity_setting_value CHECK (
     CASE key
