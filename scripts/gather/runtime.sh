@@ -201,7 +201,7 @@ WARN_LOG_COUNT_JSON=$(loki_query "${LOKI_URL}/loki/api/v1/query" \
 WARN_LOG_COUNT=$(echo "$WARN_LOG_COUNT_JSON" | jq -r '[.data.result[].value[1] | tonumber | floor] | add // 0' 2>/dev/null || echo "0")
 
 LOG_VOLUME_JSON=$(loki_query "${LOKI_URL}/loki/api/v1/query" \
-    --data-urlencode "query=count_over_time({container=\"${CONTAINER}\"}[24h])")
+    --data-urlencode "query=sum(count_over_time({container=\"${CONTAINER}\"}[24h]))")
 LOG_VOLUME_RAW=$(echo "$LOG_VOLUME_JSON" | jq -r '[.data.result[].value[1] | tonumber | floor] | add // 0' 2>/dev/null || echo "N/A")
 if [[ "$LOG_VOLUME_RAW" =~ ^[0-9]+$ ]]; then
     LOG_VOLUME="${LOG_VOLUME_RAW} lines"
