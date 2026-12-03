@@ -28,6 +28,7 @@
     <Compile Include="BarcodeFlowTests.fs" />
     <Compile Include="CouponViewAlertTests.fs" />
     <Compile Include="ReminderTests.fs" />
+    <Compile Include="InactivityTests.fs" />
     <Compile Include="ScheduledJobLeaseTests.fs" />
     <Compile Include="ChatMonitoringTests.fs" />
     <Compile Include="FeedbackFlowTests.fs" />

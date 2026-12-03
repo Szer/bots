@@ -34,6 +34,7 @@ module CouponScheduledJobs =
     /// Builds the job list `BotInfra.SchedulerHostedService` runs for Coupon.
     let jobDefinitions
         (reminder: ReminderService)
+        (inactivity: InactivityService)
         (options: IOptions<BotConfiguration>)
         (time: TimeProvider)
         : ScheduledJobs.JobDefinition list =
@@ -44,7 +45,10 @@ module CouponScheduledJobs =
                     let nowUtc = testNowOverride
                     testNowOverride <- None
                     do! reminder.RunOnce(?nowUtc = nowUtc) :> Task
-                } :> Task } ]
+                } :> Task }
+          { Name = "community_inactivity"
+            ScheduledTimeUtc = fun () -> inactivity.ScheduledUtc().TimeOfDay
+            Run = fun () -> inactivity.RunOnce() :> Task } ]
 
 /// `REMINDER_RUN_ON_START` catch-up: on startup, tries the SAME `reminder_daily` lease the
 /// scheduled tick uses, so pods restarting together (rolling deploy) still run it at most once.

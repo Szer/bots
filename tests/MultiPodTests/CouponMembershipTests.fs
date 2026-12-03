@@ -90,6 +90,12 @@ type CouponMembershipTests(fixture: CouponMultiPodContainers) =
                      AND (data->>'actorId')::bigint=@id)
                FROM "user" WHERE id=@id""", {| id = legacy.Id |})
         Assert.True(rolledBack)
+        let! observed = conn.QuerySingleAsync<bool>(
+            """SELECT EXISTS (SELECT 1 FROM community_invite_event WHERE event_type='community_member_joined'
+                 AND (data->>'chatId')::bigint=@chat AND (data->>'actorId')::bigint=@applicant
+                 AND (data->>'updateId')::bigint=@update)""",
+            {| chat = fixture.CommunityChatId; applicant = legacy.Id; update = used.UpdateId |})
+        Assert.True(observed)
         do! Task.WhenAll([| send 0 used; send 1 used |]) :> Task
         do! send 1 command
         let stream = $"coupon-invite:{fixture.CommunityChatId}:{sponsor.Id}"
