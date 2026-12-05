@@ -453,9 +453,7 @@ type BatchAddFlowTests(fixture: OcrCouponHubTestContainers) =
             Assert.True(azureCalls.Length >= 2,
                         $"Expected ≥2 Azure calls (one initial + one retry); got {azureCalls.Length}")
 
-            let! calls = fixture.GetFakeCalls("sendMessage")
-            Assert.True(findCallWithText calls user.Id "Не получилось распознать",
-                        "Expected per-photo reply with OCR-failed text")
+            do! waitForSendMessageMatching fixture user.Id (fun text -> text.Contains "Не получилось распознать") 3000
         }
 
     // ── Sequencing: command cancels batch ───────────────────────────────
