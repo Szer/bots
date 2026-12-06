@@ -1,3 +1,8 @@
+SELECT count(*) FILTER (WHERE status = 'available' AND expires_at >= @today
+                        AND (valid_from IS NULL OR valid_from <= @today))::integer AS "Available",
+       count(*) FILTER (WHERE status = 'taken')::integer AS "Taken"
+FROM coupon WHERE status IN ('available', 'taken');
+
 WITH RECURSIVE
 bounds AS (SELECT @start_at::timestamptz AS start_at, @end_at::timestamptz AS end_at),
 events AS MATERIALIZED (

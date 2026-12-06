@@ -173,6 +173,7 @@ jobs:
           echo "::group::gather runtime evidence for ${bot}"
 
           if ./scripts/gather/runtime.sh "$bot" > "/tmp/evidence/${bot}.runtime.md"; then
+            touch "/tmp/evidence/${bot}.runtime.ok"
             echo "runtime.sh OK for ${bot}"
           else
             echo "WARNING: runtime.sh failed for ${bot} — partial output (if any) is in /tmp/evidence/${bot}.runtime.md; continuing to gather remaining bots"
@@ -284,9 +285,12 @@ jobs:
           GATHER_JSON=$(cat "/tmp/evidence/${bot}.gather.json" 2>/dev/null || echo '')
           CC_MANIFEST=$(cat "/tmp/evidence/${bot}.change_context_manifest.json" 2>/dev/null || echo '')
           MANIFEST_BAD=""
-          if ! echo "$RUNTIME_MANIFEST" | jq -e 'type == "object"' >/dev/null 2>&1; then
+          if [[ -z "$RUNTIME_MANIFEST" ]] || ! echo "$RUNTIME_MANIFEST" | jq -e 'type == "object"' >/dev/null 2>&1; then
             RUNTIME_MANIFEST='{"sources":{"runtime_manifest":"unreadable — runtime.sh emitted no valid manifest line"}}'
             MANIFEST_BAD="yes"
+          fi
+          if [[ ! -f "/tmp/evidence/${bot}.runtime.ok" ]]; then
+            RUNTIME_MANIFEST=$(jq -c '.sources.runtime_report = "incomplete — runtime.sh did not finish"' <<< "$RUNTIME_MANIFEST")
           fi
           if ! echo "$GATHER_JSON" | jq -e 'type == "object"' >/dev/null 2>&1; then
             GATHER_JSON='{"sources":{"baseline_manifest":"unreadable — baseline.sh gather emitted no valid manifest"}}'

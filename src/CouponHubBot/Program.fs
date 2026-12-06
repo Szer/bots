@@ -69,6 +69,7 @@ let buildBotConf () =
       DashboardEnabled = getSettingOr "DASHBOARD_ENABLED" "false" |> bool.Parse
       TestMode = getSettingOr "TEST_MODE" "false" |> bool.Parse
       MaxTakenCoupons = getSettingOr "MAX_TAKEN_COUPONS" "6" |> int
+      CouponViewAlertThreshold = getSettingOr "COUPON_VIEW_ALERT_THRESHOLD" "10" |> int
       BatchDebounceMs = getSettingOr "BATCH_DEBOUNCE_MS" "5000" |> int }
 
 let ocrConfigOf (c: BotConfiguration) =
@@ -145,6 +146,7 @@ if botConfOptions.Value.TestMode then
     .AddSingleton<CouponFlowHandler>()
     .AddSingleton<BatchDebounce>()
     .AddSingleton<CommandHandler>()
+    .AddSingleton<CouponViewAlerts>(fun sp -> CouponViewAlerts(connString, sp.GetRequiredService<_>(), sp.GetRequiredService<_>(), sp.GetRequiredService<_>()))
     .AddSingleton<CallbackHandler>()
     .AddSingleton<DbService>(fun sp ->
         let opts = sp.GetRequiredService<IOptions<BotConfiguration>>()

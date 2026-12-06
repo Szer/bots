@@ -2,6 +2,7 @@ namespace CouponHubBot.Services
 
 open System
 open System.Collections.Generic
+open System.Threading.Tasks
 open Microsoft.Extensions.Logging
 open Microsoft.Extensions.Options
 open Funogram.Telegram.Types
@@ -16,6 +17,7 @@ type CommandHandler(
     db: DbService,
     invites: CommunityInvites,
     notifications: TelegramNotificationService,
+    viewAlerts: CouponViewAlerts,
     couponFlow: CouponFlowHandler,
     membership: TelegramMembershipService,
     time: TimeProvider,
@@ -237,9 +239,12 @@ type CommandHandler(
                 do! sendText chatId $"Купон ID:{couponId} уже взят или не существует."
             | Taken coupon ->
                 let d = BotHelpers.formatUiDate coupon.expires_at
-                do! BotHelpers.sendPhotoWithCaption tg chatId coupon.photo_file_id
+                let delivery =
+                    BotHelpers.sendPhotoWithCaption tg chatId coupon.photo_file_id
                         $"Купон ID:{couponId} теперь твой: {BotHelpers.formatCouponValue coupon.value coupon.min_check}, истекает {d}"
                         (BotHelpers.singleTakenKeyboard coupon)
+                if coupon.owner_id = taker.id then do! delivery
+                else do! Task.WhenAll(delivery, viewAlerts.CheckAfterTake(taker)) |> taskIgnore
         }
 
     let handleBarcode (user: DbUser) (chatId: int64) (couponId: int) =

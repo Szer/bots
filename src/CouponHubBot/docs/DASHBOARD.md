@@ -31,6 +31,8 @@ The browser keeps the bearer token in memory and clears private content on expir
 | Return share | Returned reservations divided by all reservations, with both counts shown |
 | Added expiry remaining | Mean calendar days remaining when a coupon was added |
 
+The Community tab also shows coupon counts at snapshot time for every period. Available coupons meet the UTC validity dates used by `/list`. Taken coupons include every open reservation, including expired coupons still held by members.
+
 Dates use Europe/Dublin. Repeated reservations count separately, admin reversals are removed in stack order, and a later owner's use after a report does not extend the original holder's reservation.
 
 Open reservations and reservations closed by voiding are excluded from hold duration and displayed separately. Expired open reservations are flagged; adding or returning with at most one day remaining means expiry today or tomorrow, including already-expired records if present.

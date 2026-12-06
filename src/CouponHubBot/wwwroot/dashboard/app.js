@@ -113,6 +113,8 @@
   }
 
   function renderAverages() {
+    const inventory = state.payload.inventory;
+    byId("coupon-inventory").textContent = "Доступно: " + format(inventory?.available) + " · На руках: " + format(inventory?.taken);
     const community = state.payload.community;
     byId("community-volume").textContent = integer.format(community.takes) + " взятий · " + integer.format(community.adds) + " добавлений";
     byId("averages").replaceChildren(...primaryMetrics.map((metric) => {
@@ -370,7 +372,7 @@
     state.selectedId = null;
     state.expandedId = null;
     ["averages", "personal-values", "table-head", "table-body", "member-list", "mobile-baseline"].forEach((id) => byId(id).replaceChildren());
-    ["community-volume", "row-count", "as-of", "comparison-title"].forEach((id) => { byId(id).textContent = ""; });
+    ["coupon-inventory", "community-volume", "row-count", "as-of", "comparison-title"].forEach((id) => { byId(id).textContent = ""; });
     byId("search").value = "";
     byId("dashboard").hidden = true;
     byId("gate").hidden = false;

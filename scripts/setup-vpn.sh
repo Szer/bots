@@ -21,6 +21,9 @@ if [ "$SPLIT_TUNNEL" = "true" ]; then
 fi
 
 sudo wg-quick up wg0
+if (( $(< /sys/class/net/wg0/mtu) > 1420 )); then
+  sudo ip link set dev wg0 mtu 1420
+fi
 
 # When split-tunneling, add public DNS fallback so public hosts
 # (api.github.com, etc.) resolve even though the VPN's internal

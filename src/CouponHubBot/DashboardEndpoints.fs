@@ -108,6 +108,7 @@ module DashboardEndpoints =
                             else
                                 return Results.Json
                                     {| asOf = snapshot.AsOf; refreshAfter = snapshot.RefreshAfter; periodDays = snapshot.PeriodDays
-                                       viewerId = string userId; community = snapshot.Community; members = snapshot.Members |}
+                                       viewerId = string userId; inventory = snapshot.Inventory
+                                       community = snapshot.Community; members = snapshot.Members |}
                         | _ -> return Results.BadRequest()
             }))

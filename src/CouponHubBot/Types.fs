@@ -35,6 +35,7 @@ type BotConfiguration =
       DashboardEnabled: bool
       TestMode: bool
       MaxTakenCoupons: int
+      CouponViewAlertThreshold: int
       BatchDebounceMs: int }
 
 [<CLIMutable>]

@@ -85,9 +85,10 @@ module private Replay =
                 override _.CanSeek = false }
         new StreamContent(stream)
 
-type private ReplayHandler(json: string) =
+type private ReplayHandler(json: string, ?initialPollRetryAfter: int) =
     inherit HttpMessageHandler()
     let mutable lastUri : Uri | null = null
+    let mutable retryAfter = initialPollRetryAfter
     member _.LastUri = lastUri
     override _.SendAsync(request, _) =
         task {
@@ -98,7 +99,13 @@ type private ReplayHandler(json: string) =
                 return response
             else
                 let response = new HttpResponseMessage(HttpStatusCode.OK)
-                response.Content <- Replay.content json
+                match retryAfter with
+                | Some seconds ->
+                    retryAfter <- None
+                    response.Headers.Add("Retry-After", string seconds)
+                    response.Content <- Replay.content """{"status":"running"}"""
+                | None ->
+                    response.Content <- Replay.content json
                 return response
         }
 
@@ -144,6 +151,19 @@ module private Parsing =
           Barcode = parts[4] }
 
 type OcrTests(output: ITestOutputHelper) =
+
+    let azureWithDeadline seconds (http: HttpClient) =
+        let config =
+            { OcrEnabled = true
+              DeadlineSeconds = seconds
+              OcrMaxFileSizeBytes = 1024L
+              AzureOcrEndpoint = "https://example.cognitiveservices.azure.com"
+              AzureOcrKey = "test-key" }
+        let transport = new Azure.Core.Pipeline.HttpClientTransport(http)
+        let logs = ResizeArray<string>()
+        let logger = XUnitLogging.XUnitLogger<AzureBotOcr>(output, logs)
+        let azure = AzureBotOcr(LiveOptions(config), logger, transport) :> IBotOcr
+        azure, logs
 
     let buildCpuOnlyEngine () =
         let azure =
@@ -680,6 +700,21 @@ type OcrTests(output: ITestOutputHelper) =
         }
 
     [<Theory>]
+    [<InlineData(0, true)>]
+    [<InlineData(30, false)>]
+    member _.``Pending OCR completes if the retry interval fits within the deadline``(retryAfter: int, completes: bool) = task {
+        let json = """{"status":"succeeded","analyzeResult":{"modelId":"prebuilt-read","content":"done","pages":[]}}"""
+        use http = new HttpClient(new ReplayHandler(json, retryAfter))
+        let azure, _ = azureWithDeadline 3 http
+        let! result = azure.AnalyzeImageBytes(ReadOnlyMemory<byte>([| 1uy |])).WaitAsync(TimeSpan.FromSeconds 6.)
+        if completes then
+            Assert.Equal("done", result.Text)
+            Assert.Equal(json, result.RawJson)
+        else
+            Assert.Null(result)
+    }
+
+    [<Theory>]
     [<InlineData(1, 1)>]
     [<InlineData(5, 2)>]
     member _.``Configured deadline cancels a stalled OCR request and returns no analysis``(seconds: int, expectedAttempts: int) = task {
@@ -692,16 +727,7 @@ type OcrTests(output: ITestOutputHelper) =
                     return new HttpResponseMessage(HttpStatusCode.InternalServerError)
                 } }
         use http = new HttpClient(handler)
-        let config =
-            { OcrEnabled = true
-              DeadlineSeconds = seconds
-              OcrMaxFileSizeBytes = 1024L
-              AzureOcrEndpoint = "https://example.cognitiveservices.azure.com"
-              AzureOcrKey = "test-key" }
-        let transport = new Azure.Core.Pipeline.HttpClientTransport(http)
-        let logs = ResizeArray<string>()
-        let logger = XUnitLogging.XUnitLogger<AzureBotOcr>(output, logs)
-        let azure = AzureBotOcr(LiveOptions(config), logger, transport) :> IBotOcr
+        let azure, logs = azureWithDeadline seconds http
         let! result = azure.AnalyzeImageBytes(ReadOnlyMemory<byte>([| 1uy |])).WaitAsync(TimeSpan.FromSeconds 8.)
         Assert.Null(result)
         Assert.Equal(expectedAttempts, attempts)

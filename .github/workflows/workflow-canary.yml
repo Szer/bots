@@ -35,32 +35,22 @@ jobs:
       DRY_RUN: ${{ inputs.dry_run == true }}
 
     steps:
-    - name: Resolve canary self-report
-      run: |
-        set -euo pipefail
-        if [ -z "$PD_KEY" ]; then
-          echo "PAGERDUTY_ROUTING_KEY not set, skipping"
-          exit 0
-        fi
-        if [ "$DRY_RUN" = "true" ]; then
-          echo "[dry-run] would resolve bots/workflow-canary"
-          exit 0
-        fi
-        PAYLOAD=$(jq -cn --arg key "$PD_KEY" '{routing_key:$key,event_action:"resolve",dedup_key:"bots/workflow-canary"}')
-        CODE=$(curl -sS -o "$RUNNER_TEMP/pd-resolve.json" -w '%{http_code}' -X POST "$PD_URL" -H 'Content-Type: application/json' -d "$PAYLOAD")
-        if [ "$CODE" -lt 200 ] || [ "$CODE" -ge 300 ]; then
-          echo "PagerDuty returned HTTP $CODE:"
-          cat "$RUNNER_TEMP/pd-resolve.json"
-          exit 1
-        fi
-        echo "resolved bots/workflow-canary (HTTP $CODE)"
-
     - name: Classify watched workflows
       id: classify
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         set -euo pipefail
+        gh_read() {
+          local response
+          if response=$(gh "$@"); then
+            printf '%s\n' "$response"
+          else
+            echo "GitHub read failed, retrying in 3 seconds" >&2
+            sleep 3
+            gh "$@"
+          fi
+        }
         NOW=$(date -u +%s)
         DECISIONS="$RUNNER_TEMP/decisions.tsv"
         : > "$DECISIONS"
@@ -70,7 +60,7 @@ jobs:
         printf '%-28s | %-24s | %-8s | %-11s | %-14s | %-20s | %-7s | %s\n' \
           'workflow' 'display' 'state' 'run_id' 'conclusion' 'created_at' 'attempt' 'threshold'
         while IFS='|' read -r file display thr_sec thr_human; do
-          RUNS=$(gh run list --workflow "$file" --repo "$GITHUB_REPOSITORY" --limit 100 \
+          RUNS=$(gh_read run list --workflow "$file" --repo "$GITHUB_REPOSITORY" --limit 100 \
             --json databaseId,event,status,conclusion,createdAt,url,attempt)
           # A run "cancelled" by a timeout-minutes kill counts as failed (see #489);
           # any other cancelled run is skipped for the newest non-cancelled one.
@@ -78,10 +68,11 @@ jobs:
           TIMED_OUT="false"
           if [ "$(echo "$LATEST" | jq -r '.conclusion // empty')" = "cancelled" ]; then
             CANCELLED_ID=$(echo "$LATEST" | jq -r '.databaseId')
-            for job_id in $(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${CANCELLED_ID}/jobs" \
-                              --jq '.jobs[] | select(.conclusion == "cancelled") | .id'); do
-              if gh api "repos/${GITHUB_REPOSITORY}/check-runs/${job_id}/annotations" \
-                   --jq '.[].message' | grep -q 'exceeded the maximum execution time'; then
+            cancelled_jobs=$(gh_read api "repos/${GITHUB_REPOSITORY}/actions/runs/${CANCELLED_ID}/jobs" \
+                              --jq '.jobs[] | select(.conclusion == "cancelled") | .id')
+            for job_id in $cancelled_jobs; do
+              annotations=$(gh_read api "repos/${GITHUB_REPOSITORY}/check-runs/${job_id}/annotations" --jq '.[].message')
+              if [[ "$annotations" == *'exceeded the maximum execution time'* ]]; then
                 TIMED_OUT="true"
                 break
               fi
@@ -255,6 +246,26 @@ jobs:
           echo "${action} ${DEDUP} severity=${severity:-n/a} (HTTP $CODE)"
         done < "$DECISIONS"
 
+    - name: Resolve canary self-report
+      run: |
+        set -euo pipefail
+        if [ -z "$PD_KEY" ]; then
+          echo "PAGERDUTY_ROUTING_KEY not set, skipping"
+          exit 0
+        fi
+        if [ "$DRY_RUN" = "true" ]; then
+          echo "[dry-run] would resolve bots/workflow-canary"
+          exit 0
+        fi
+        PAYLOAD=$(jq -cn --arg key "$PD_KEY" '{routing_key:$key,event_action:"resolve",dedup_key:"bots/workflow-canary"}')
+        CODE=$(curl -sS -o "$RUNNER_TEMP/pd-resolve.json" -w '%{http_code}' -X POST "$PD_URL" -H 'Content-Type: application/json' -d "$PAYLOAD")
+        if [ "$CODE" -lt 200 ] || [ "$CODE" -ge 300 ]; then
+          echo "PagerDuty returned HTTP $CODE:"
+          cat "$RUNNER_TEMP/pd-resolve.json"
+          exit 1
+        fi
+        echo "resolved bots/workflow-canary (HTTP $CODE)"
+
     - name: Report canary failure
       if: failure()
       run: |
@@ -267,7 +278,7 @@ jobs:
           echo "[dry-run] would trigger bots/workflow-canary severity=warning"
           exit 0
         fi
-        PAYLOAD=$(jq -cn --arg key "$PD_KEY" --arg rid "$GITHUB_RUN_ID" '{routing_key:$key,event_action:"trigger",dedup_key:"bots/workflow-canary",payload:{summary:"Workflow Canary run $rid failed",source:"Szer/bots/workflow-canary.yml",severity:"warning",component:"workflow-canary.yml",group:"github-actions",custom_details:{run_id:$rid}}}')
+        PAYLOAD=$(jq -cn --arg key "$PD_KEY" --arg rid "$GITHUB_RUN_ID" '{routing_key:$key,event_action:"trigger",dedup_key:"bots/workflow-canary",payload:{summary:"Workflow Canary run \($rid) failed",source:"Szer/bots/workflow-canary.yml",severity:"warning",component:"workflow-canary.yml",group:"github-actions",custom_details:{run_id:$rid}}}')
         CODE=$(curl -sS -o "$RUNNER_TEMP/pd-canary-fail.json" -w '%{http_code}' -X POST "$PD_URL" -H 'Content-Type: application/json' -d "$PAYLOAD")
         if [ "$CODE" -lt 200 ] || [ "$CODE" -ge 300 ]; then
           echo "PagerDuty returned HTTP $CODE:"
