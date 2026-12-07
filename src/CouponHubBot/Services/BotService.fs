@@ -191,18 +191,18 @@ type BotService(
                         // Registers the joining user so coupon history has a "user" row —
                         // mirrors handlePrivateMessage's UpsertUser. Never done on leave/ban.
                         let joinedUser = Tg.chatMemberUser chatMemberUpdated.NewChatMember
-                        do!
+                        let user =
                             { id = joinedUser.Id
                               username = Option.toObj joinedUser.Username
                               first_name = joinedUser.FirstName
                               last_name = Option.toObj joinedUser.LastName
                               created_at = time.GetUtcNow().UtcDateTime
                               updated_at = time.GetUtcNow().UtcDateTime }
-                            |> db.UpsertUser |> taskIgnore
-                        match chatMemberUpdated.InviteLink with
-                        | Some invite when not (present chatMemberUpdated.OldChatMember) ->
-                            do! invites.Joined(chatMemberUpdated.Chat.Id, invite.InviteLink, joinedUser.Id, chatMemberUpdated.Date, update.UpdateId)
-                        | _ -> ()
+                        if present chatMemberUpdated.OldChatMember then
+                            do! db.UpsertUser(user) |> taskIgnore
+                        else
+                            let link = chatMemberUpdated.InviteLink |> Option.map _.InviteLink
+                            do! invites.Joined(chatMemberUpdated.Chat.Id, link, user, chatMemberUpdated.Date, update.UpdateId)
                     | _ -> ()
                 | None, Some cq, _ ->
                     do! callbackHandler.HandleCallbackQuery cq

@@ -39,8 +39,8 @@ UPDATE scheduled_job
 SET locked_until = @now + INTERVAL '1 hour',
     locked_by    = @podId
 WHERE job_name = @jobName
-  AND @now >= (CURRENT_DATE + @scheduledTime)
-  AND (last_completed_at IS NULL OR last_completed_at < (CURRENT_DATE + @scheduledTime))
+  AND @now >= @due
+  AND (last_completed_at IS NULL OR last_completed_at < @due)
   AND (locked_until IS NULL OR locked_until < @now)
 RETURNING job_name;
 """
@@ -48,7 +48,7 @@ RETURNING job_name;
                 conn.QueryAsync<string>(
                     sql,
                     {| jobName = jobName
-                       scheduledTime = scheduledTime
+                       due = now.Date.Add(scheduledTime)
                        podId = podId
                        now = now |})
             return Seq.length result > 0

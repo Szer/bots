@@ -79,4 +79,5 @@ Telegram admits one member at a time through each personal link. On the join not
 
 The sponsor’s user row holds the current invite URL for the configured community. Redemption clears or replaces that link in the same transaction as the event.
 
-The append-only `community_invite_event` stream records `invite_link_created` for bot issuance and rotation, `invite_link_obtained` per distinct private command, and `invite_link_redeemed` per recorded join. Each payload identifies the chat, sponsor, actor kind and SHA-256 digest of the invite URL. User actions include the actor’s Telegram ID. Order by `stream_version` for processing order or `created_at` for occurrence time.
+The `community_invite_event` table records managed link creation, retrieval and redemption in sponsor streams. Managed invite payloads include the chat, sponsor, actor kind and SHA-256 digest of the link.
+Member streams record `community_member_joined` for observed joins without a completed managed redemption. Both kinds of join carry the member’s Telegram ID and use Telegram’s event time as `created_at`. Within each stream, `stream_version` gives the processing order.
