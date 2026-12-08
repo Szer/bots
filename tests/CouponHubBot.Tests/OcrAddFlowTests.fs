@@ -105,6 +105,26 @@ FROM coupon_ocr WHERE photo_file_id = @photo;
     let getLatestBarcodeText () =
         fixture.QuerySingleOrDefault<string>("SELECT barcode_text FROM coupon ORDER BY id DESC LIMIT 1", null)
 
+    [<Fact>]
+    let ``Single photo keeps the prefill when Azure succeeds after five seconds`` () = task {
+        do! fixture.ClearFakeCalls()
+        do! fixture.ResetAzureOcr()
+        let user = Tg.user(id = 684L, username = "slow_read")
+        do! fixture.SetChatMemberStatus(user.Id, "member")
+        let fileName = "10_50_2026-01-17_2026-01-26_2706688198845.jpg"
+        let fileId = "slow-single-photo"
+        do! fixture.SetTelegramFile(fileId, readImageBytes fileName)
+        do! fixture.SetAzureOcrScript([|
+            { status = 200; body = ""; delayMs = 0; errorMode = "timeout" }
+            { status = 200; body = readAzureCacheJson fileName; delayMs = 2200; errorMode = "" }
+        |])
+
+        use! response = fixture.SendUpdate(Tg.dmPhotoWithCaption("", user, fileId = fileId))
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode)
+        let! calls = fixture.GetFakeCalls("sendMessage")
+        Assert.True(findCallWithText calls user.Id "Я распознал:", "Expected prefilled coupon details")
+    }
+
     /// Regression for #158: the single-photo /add OCR runs synchronously inside
     /// the webhook update handler. When Azure OCR stalls past its per-attempt
     /// timeout, the Azure OCR SDK retries once and then Recognize

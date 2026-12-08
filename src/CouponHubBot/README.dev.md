@@ -135,8 +135,8 @@ docker compose -f src/coupon-hub-bot/docker-compose.dev.yml run --rm seed-bot-se
 Send an album (multiple photos as one Telegram message) to the duplicate bot.
 You should see:
 - Immediate "Получил, обрабатываю купоны…" placeholder.
-- After ~5s (or `BATCH_DEBOUNCE_MS` in `bot_setting`), the placeholder is deleted
-  and replaced with a fresh "Подтвердить N купонов" message.
+- After `BATCH_DEBOUNCE_MS` of silence, the bot replaces the placeholder with "Подтвердить N купонов".
+  If OCR is still pending, the bot waits up to 10 seconds from the last photo.
 
 ### 7. Tear down
 

@@ -78,11 +78,27 @@ type CouponFlowHandler(
     let albumNudgeLine =
         "\n\n_(подсказка: можно выделить несколько фото сразу и отправить альбомом)_"
 
-    /// Buckets a flow's recognised-field count into full/partial/none for ocr_read_total.
-    let ocrReadOutcome (recognizedCount: int) (neededCount: int) : string =
-        if recognizedCount = neededCount then "full"
-        elif recognizedCount = 0 then "none"
-        else "partial"
+    let hasCouponDetails (ocr: CouponOCR) =
+        ocr.couponValue.HasValue && ocr.minCheck.HasValue && ocr.validTo.HasValue
+
+    let ocrReadOutcome (ocr: CouponOCR) barcodeOnly =
+        let hasBarcode = not (String.IsNullOrWhiteSpace ocr.barcode)
+        match ocr.failure with
+        | Some CouponOcrFailure.Timeout -> "timeout"
+        | Some CouponOcrFailure.Backend -> "failed"
+        | None when hasBarcode && (barcodeOnly || hasCouponDetails ocr) -> "full"
+        | None when not barcodeOnly && (hasBarcode || ocr.couponValue.HasValue || ocr.minCheck.HasValue || ocr.validTo.HasValue) -> "partial"
+        | None -> "none"
+
+    let recordBatchNeedsInput count note readOutcome =
+        Metrics.batchItemOutcomeTotal.Add(
+            count,
+            KeyValuePair("outcome", box "needs_input"),
+            KeyValuePair("failure_note", box note))
+        Metrics.ocrReadTotal.Add(
+            count,
+            KeyValuePair("flow", box "album"),
+            KeyValuePair("outcome", box readOutcome))
 
     let buildConfirmTextAndKeyboard (value: decimal) (minCheck: decimal) (expiresAt: DateOnly) (barcodeText: string | null) (validFrom: DateOnly option) =
         let v = value.ToString("0.##")
@@ -159,7 +175,7 @@ type CouponFlowHandler(
                             Metrics.ocrReadTotal.Add(
                                 1L,
                                 KeyValuePair("flow", box "caption"),
-                                KeyValuePair("outcome", box (ocrReadOutcome (if isNull barcodeText then 0 else 1) 1)))
+                                KeyValuePair("outcome", box (ocrReadOutcome ocr true)))
                             return barcodeText
                 with ex ->
                     logger.LogWarning(ex, "Manual-add OCR failed for user {UserId}; adding coupon without barcode", userId)
@@ -270,12 +286,7 @@ type CouponFlowHandler(
                                 "Картинка слишком большая для распознавания. Выбери скидку и минимальный чек.\nИли просто напиши следующим сообщением: \"10 50\" или \"10/50\"."
                                 (BotHelpers.addWizardDiscountKeyboard())
                     else
-                        // OCR runs synchronously inside the webhook update handler, but
-                        // Recognize degrades a transient/timeout failure (retried by the
-                        // Azure OCR SDK) to a null-field result rather than
-                        // throwing — so a slow Azure OCR can't crash the handler. The
-                        // barcode from ZXing may still be present, in which case the wizard
-                        // falls through to manual discount/min-check entry below.
+                        // Local barcode recognition can succeed even when text OCR times out.
                         let! ocr = recognizePhoto photoFileId bytes
 
                         let valueOpt =
@@ -305,13 +316,10 @@ type CouponFlowHandler(
                             "Single-photo OCR result for user {UserId}: hasBarcode={HasBarcode} hasValue={HasValue} hasMinCheck={HasMinCheck} hasValidTo={HasValidTo}",
                             user.id, not (isNull barcodeText), valueOpt.IsSome, minCheckOpt.IsSome, validToOpt.IsSome)
 
-                        let recognizedCount =
-                            [ not (isNull barcodeText); valueOpt.IsSome; minCheckOpt.IsSome; validToOpt.IsSome ]
-                            |> List.filter id |> List.length
                         Metrics.ocrReadTotal.Add(
                             1L,
                             KeyValuePair("flow", box "single"),
-                            KeyValuePair("outcome", box (ocrReadOutcome recognizedCount 4)))
+                            KeyValuePair("outcome", box (ocrReadOutcome ocr false)))
 
                         if isNull barcodeText then
                             do! db.UpsertPendingAddFlow(
@@ -536,25 +544,17 @@ type CouponFlowHandler(
                 logger.LogInformation(
                     "Batch {BatchId} item {ItemId}: outcome=ok",
                     batchId, itemId)
-            // `readOutcome` is couponhubbot_ocr_read_total's outcome (full/partial/none/failed),
-            // a finer-grained view than `note`/batchItemOutcomeTotal's failure_note.
             let writeNeedsInput note readOutcome =
                 task {
-                    do! db.UpdateBatchItemNeedsInput(itemId, note)
-                    if not (isNull a) then
-                        %a.SetTag("outcome", "needs_input")
-                        %a.SetTag("failure_note", note)
-                    Metrics.batchItemOutcomeTotal.Add(
-                        1L,
-                        KeyValuePair("outcome", box "needs_input"),
-                        KeyValuePair("failure_note", box note))
-                    Metrics.ocrReadTotal.Add(
-                        1L,
-                        KeyValuePair("flow", box "album"),
-                        KeyValuePair("outcome", box readOutcome))
-                    logger.LogInformation(
-                        "Batch {BatchId} item {ItemId}: outcome=needs_input note={FailureNote}",
-                        batchId, itemId, note)
+                    let! updated = db.UpdateBatchItemNeedsInput(itemId, note)
+                    if updated then
+                        if not (isNull a) then
+                            %a.SetTag("outcome", "needs_input")
+                            %a.SetTag("failure_note", note)
+                        recordBatchNeedsInput 1L note readOutcome
+                        logger.LogInformation(
+                            "Batch {BatchId} item {ItemId}: outcome=needs_input note={FailureNote}",
+                            batchId, itemId, note)
                 }
 
             try
@@ -572,47 +572,21 @@ type CouponFlowHandler(
                         if int64 bytes.Length > ocrConfig.OcrMaxFileSizeBytes then
                             do! writeNeedsInput "OCR failed" "failed"
                         else
-                            // Transient/timeout failures are retried by the OCR HTTP
-                            // resilience pipeline; Recognize then degrades to a null-field
-                            // result, which falls through to needs_input below.
                             let! ocr = recognizePhoto photoFileId bytes
-
-                            // Barcode comes from ZXing on the raw image bytes — independent of
-                            // Azure OCR. If Azure fails (e.g. 403, VNet block) ZXing can still
-                            // decode the barcode while value/min/date come back NULL. Treating
-                            // that as 'ok' crashes RenderBulkConfirm later. Require ALL fields.
-                            let hasAllFields =
-                                not ocr.backendFailed
-                                && not (String.IsNullOrWhiteSpace ocr.barcode)
-                                && ocr.couponValue.HasValue
-                                && ocr.minCheck.HasValue
-                                && ocr.validTo.HasValue
-                            if not hasAllFields then
-                                let note =
-                                    // A backend failure (Azure down/timed out, already retried) is distinct
-                                    // from a readable photo missing a barcode — report it as such.
-                                    if ocr.unexpectedScanPrefix && isNull ocr.barcode then "unexpected barcode prefix"
-                                    elif ocr.backendFailed then "OCR failed"
-                                    elif String.IsNullOrWhiteSpace ocr.barcode then "no barcode"
-                                    else "partial"
-                                let readOutcome =
-                                    if ocr.backendFailed then "failed"
-                                    else
-                                        let recognizedCount =
-                                            [ not (String.IsNullOrWhiteSpace ocr.barcode)
-                                              ocr.couponValue.HasValue
-                                              ocr.minCheck.HasValue
-                                              ocr.validTo.HasValue ]
-                                            |> List.filter id |> List.length
-                                        ocrReadOutcome recognizedCount 4
-                                do! writeNeedsInput note readOutcome
-                            else
+                            match ocr.failure with
+                            | Some CouponOcrFailure.Timeout -> do! writeNeedsInput "timeout" "timeout"
+                            | Some CouponOcrFailure.Backend -> do! writeNeedsInput "OCR failed" "failed"
+                            | None when String.IsNullOrWhiteSpace ocr.barcode ->
+                                let note = if ocr.unexpectedScanPrefix then "unexpected barcode prefix" else "no barcode"
+                                do! writeNeedsInput note (ocrReadOutcome ocr false)
+                            | None when not (hasCouponDetails ocr) -> do! writeNeedsInput "partial" "partial"
+                            | None ->
                                 let validFromNullable =
                                     if ocr.validFrom.HasValue then
                                         Nullable(DateOnly.FromDateTime(ocr.validFrom.Value))
                                     else Nullable()
                                 let expiresNullable = Nullable(DateOnly.FromDateTime(ocr.validTo.Value))
-                                let! _ =
+                                let! updated =
                                     db.UpdateBatchItemOcrOk(
                                         itemId,
                                         ocr.couponValue,
@@ -620,7 +594,7 @@ type CouponFlowHandler(
                                         expiresNullable,
                                         ocr.barcode,
                                         validFromNullable)
-                                recordOk ()
+                                if updated then recordOk ()
             with ex ->
                 logger.LogWarning(ex, "OCR failed for batch {BatchId} item {ItemId}", batchId, itemId)
                 try do! writeNeedsInput "OCR failed" "failed"
@@ -714,15 +688,24 @@ type CouponFlowHandler(
             if not (isNull a) then %a.SetTag("batchId", batchId)
 
             let! preCheck = db.GetBatchById batchId
-            let deferForMs =
+            let! deferForMs = task {
                 match preCheck with
                 | Some batch when batch.status = "open" ->
                     let debounceMs = botOptions.Value.BatchDebounceMs
                     let elapsedMs = int (time.GetUtcNow().UtcDateTime - batch.updated_at).TotalMilliseconds
-                    // elapsedMs < 0 (updated_at ahead of our clock, e.g. touched via Postgres
-                    // NOW() directly) is treated as not fresh rather than deferring forever.
-                    if elapsedMs >= 0 && elapsedMs < debounceMs then Some(max 1 (debounceMs - elapsedMs)) else None
-                | _ -> None
+                    let deadlineMs = ocrOptions.Value.DeadlineSeconds * 1000
+                    if elapsedMs >= 0 && elapsedMs < debounceMs then
+                        return Some(debounceMs - elapsedMs)
+                    elif elapsedMs >= 0 && elapsedMs < deadlineMs then
+                        let! items = db.GetBatchItems batchId
+                        if items |> Array.exists (fun item -> item.status = "pending") then
+                            return Some(min 1000 (deadlineMs - elapsedMs))
+                        else
+                            return None
+                    else
+                        return None
+                | _ -> return None
+            }
 
             if deferForMs.IsSome then
                 if not (isNull a) then
@@ -738,6 +721,7 @@ type CouponFlowHandler(
 
             let! claimedCount = db.ClaimPendingItemsAsTimeout batchId
             if claimedCount > 0 then
+                recordBatchNeedsInput (int64 claimedCount) "timeout" "timeout"
                 logger.LogInformation("Batch {BatchId}: {Count} item(s) timed out at finalize", batchId, claimedCount)
 
             let! batchOpt = db.GetBatchById batchId

@@ -298,6 +298,56 @@ type BatchAddFlowTests(fixture: OcrCouponHubTestContainers) =
         }
 
     [<Fact>]
+    let ``Album keeps a pending photo that finishes between debounce and the OCR deadline`` () = task {
+        do! setupBatchTest ()
+        let setDebounce ms = task {
+            let! _ = fixture.Execute("UPDATE bot_setting SET value=@ms WHERE key='BATCH_DEBOUNCE_MS'", {| ms = string ms |})
+            use content = new System.Net.Http.StringContent("")
+            use! response = fixture.Bot.PostAsync("/reload-settings", content)
+            Assert.True(response.IsSuccessStatusCode)
+        }
+        use restore =
+            { new IAsyncDisposable with
+                member _.DisposeAsync() = ValueTask(setDebounce 30000) }
+        do! setDebounce 5000
+        let user = Tg.user(id = 7090L, username = "album_wait")
+        do! fixture.SetChatMemberStatus(user.Id, "member")
+        let fid = "album-wait"
+        let fileName = "10_50_2026-01-17_2026-01-26_2706688198845.jpg"
+        do! fixture.SetTelegramFile(fid, readImageBytes fileName)
+        do! fixture.ClearAzureOcrCalls()
+        do! fixture.SetAzureOcrScript([|
+            { status = 200; body = readAzureCacheJson fileName; delayMs = 1500; errorMode = "" }
+        |])
+        let! _ = fixture.SendUpdate(Tg.dmAlbumPhoto(user, $"mg-wait-{Guid.NewGuid():N}", fileId = fid))
+        let! batchId = waitForBatchByUser fixture user.Id 5000
+        do! waitForAzureCallCount fixture 1 5000
+        do! fixture.AdvanceBotClock(5500)
+        do! waitForAllItemsTerminal fixture batchId 5000
+        do! fixture.AdvanceBotClock(1500)
+        do! waitForBulkConfirmCall fixture user.Id 5000
+        let! calls = fixture.GetFakeCalls("sendMessage")
+        Assert.True(findCallWithText calls user.Id "Подтвердить 1 купон")
+    }
+
+    [<Fact>]
+    let ``Album reports an Azure deadline as a timeout even when the barcode was decoded`` () = task {
+        do! setupBatchTest ()
+        let user = Tg.user(id = 7091L, username = "album_deadline")
+        do! fixture.SetChatMemberStatus(user.Id, "member")
+        let fid = "album-deadline"
+        do! fixture.SetTelegramFile(fid, readImageBytes "10_50_2026-01-17_2026-01-26_2706688198845.jpg")
+        do! fixture.SetAzureOcrScript([|
+            { status = 200; body = """{"status":"running"}"""; delayMs = 0; errorMode = "" }
+        |])
+        let! _ = fixture.SendUpdate(Tg.dmAlbumPhoto(user, $"mg-deadline-{Guid.NewGuid():N}", fileId = fid))
+        let! batchId = waitForBatchByUser fixture user.Id 5000
+        do! waitForAllItemsTerminal fixture batchId 15000
+        do! advancePastDebounce fixture
+        do! waitForSendMessageMatching fixture user.Id (fun t -> t.Contains "не успел обработаться") 5000
+    }
+
+    [<Fact>]
     let ``OCR is in-flight when finalize fires: claimed as timeout, late OCR write is no-op`` () =
         task {
             do! setupBatchTest ()
