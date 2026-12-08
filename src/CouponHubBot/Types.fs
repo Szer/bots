@@ -62,9 +62,12 @@ type Coupon =
       created_at: DateTime
       valid_from: Nullable<DateOnly> }
 
-/// OCR result for coupon photo.
-/// Each field is optional: when present it's trusted enough to pre-fill /add wizard,
-/// and the user still confirms everything before saving.
+[<RequireQualifiedAccess>]
+type CouponOcrFailure =
+    | Timeout
+    | Backend
+
+/// Recognized fields are suggestions for the add wizard.
 [<CLIMutable>]
 type CouponOCR =
     { couponValue: Nullable<decimal>
@@ -73,10 +76,7 @@ type CouponOCR =
       validTo: Nullable<DateTime>
       barcode: string | null
       unexpectedScanPrefix: bool
-      /// True when the OCR *backend* call failed (network/timeout, after the resilience pipeline's
-      /// retries) rather than succeeding with no usable text. Lets callers report "OCR failed"
-      /// (a transient outage — retry) distinctly from "no barcode" (a readable but unusable photo).
-      backendFailed: bool }
+      failure: CouponOcrFailure option }
 
 [<CLIMutable>]
 type CouponEvent =

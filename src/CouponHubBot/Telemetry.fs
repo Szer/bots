@@ -71,5 +71,5 @@ module Metrics =
     let addStartedTotal = meter.CreateCounter<int64>("couponhubbot_add_started_total")
 
     /// 1 per OCR attempt. Tags: flow ∈ {single, caption, album}, outcome ∈
-    /// {full, partial, none, failed} (all/some/none of the needed fields recognised, or the call failed/was disabled).
+    /// {full, partial, none, timeout, failed}. A timeout takes precedence over any local barcode.
     let ocrReadTotal = meter.CreateCounter<int64>("couponhubbot_ocr_read_total")

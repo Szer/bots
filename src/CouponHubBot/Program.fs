@@ -74,7 +74,7 @@ let buildBotConf () =
 
 let ocrConfigOf (c: BotConfiguration) =
     { OcrEnabled          = c.OcrEnabled
-      DeadlineSeconds = BotOcrConfig.DefaultDeadlineSeconds
+      DeadlineSeconds     = 10
       OcrMaxFileSizeBytes = c.OcrMaxFileSizeBytes
       AzureOcrEndpoint    = c.AzureOcrEndpoint
       AzureOcrKey         = c.AzureOcrKey }

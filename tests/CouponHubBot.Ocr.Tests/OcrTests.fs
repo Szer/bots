@@ -168,7 +168,7 @@ type OcrTests(output: ITestOutputHelper) =
     let buildCpuOnlyEngine () =
         let azure =
             { new IBotOcr with
-                member _.AnalyzeImageBytes _ = task { return null } }
+                member _.AnalyzeImageBytes _ = task { return OcrResult.NoResult } }
         CouponOcrEngine(azure, Microsoft.Extensions.Logging.Abstractions.NullLogger<CouponOcrEngine>.Instance, TimeProvider.System)
 
     let buildEngine (imageFileName: string) =
@@ -236,7 +236,7 @@ type OcrTests(output: ITestOutputHelper) =
             let path = Path.Combine(AppContext.BaseDirectory, "Images", "prefix", file)
             let ocr =
                 { new IBotOcr with
-                    member _.AnalyzeImageBytes _ = task { return { RawJson = "{}"; Text = text } } }
+                    member _.AnalyzeImageBytes _ = task { return OcrResult.Completed { RawJson = "{}"; Text = text } } }
             let engine = CouponOcrEngine(ocr, Microsoft.Extensions.Logging.Abstractions.NullLogger<CouponOcrEngine>.Instance, TimeProvider.System)
             let! result = engine.Recognize(ReadOnlyMemory<byte>(File.ReadAllBytes(path)))
             Assert.Equal(expected, result.barcode)
@@ -382,10 +382,11 @@ type OcrTests(output: ITestOutputHelper) =
     [<InlineData("empty")>]
     [<InlineData("failure")>]
     [<InlineData("canceled")>]
+    [<InlineData("timeout")>]
     member _.``Recognition awaits pending OCR and preserves the local barcode``(outcome: string) =
         task {
             let bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Images", "5_25_2026-02-08_2026-02-14_2706726228947.jpg"))
-            let completion = TaskCompletionSource<OcrAnalysis | null>(TaskCreationOptions.RunContinuationsAsynchronously)
+            let completion = TaskCompletionSource<OcrResult>(TaskCreationOptions.RunContinuationsAsynchronously)
             let mutable requests = 0
             let azure =
                 { new IBotOcr with
@@ -400,17 +401,23 @@ type OcrTests(output: ITestOutputHelper) =
 
             match outcome with
             | "success" ->
-                completion.SetResult(
+                completion.SetResult(OcrResult.Completed
                     { RawJson = "{}"
                       Text = "€5 OFF €25\nValid 8 Feb - 14 Feb\n2706602781191" })
-            | "empty" -> completion.SetResult(null: OcrAnalysis | null)
+            | "empty" -> completion.SetResult(OcrResult.NoResult)
+            | "timeout" -> completion.SetResult(OcrResult.TimedOut)
             | "failure" -> completion.SetException(InvalidOperationException("OCR unavailable"))
             | "canceled" -> completion.SetCanceled()
             | _ -> failwith "Unexpected OCR outcome"
 
             let! result = recognition
             Assert.Equal("2706726228947", result.barcode)
-            Assert.Equal(outcome = "failure" || outcome = "canceled", result.backendFailed)
+            let expectedFailure =
+                match outcome with
+                | "timeout" -> Some CouponOcrFailure.Timeout
+                | "failure" | "canceled" -> Some CouponOcrFailure.Backend
+                | _ -> None
+            Assert.Equal(expectedFailure, result.failure)
             match outcome with
             | "success" ->
                 Assert.Equal(Nullable 5m, result.couponValue)
@@ -434,7 +441,7 @@ type OcrTests(output: ITestOutputHelper) =
             let engine = CouponOcrEngine(azure, Microsoft.Extensions.Logging.Abstractions.NullLogger<CouponOcrEngine>.Instance, TimeProvider.System)
             let! result = engine.Recognize(ReadOnlyMemory<byte>(bytes))
             Assert.Equal("2706726228947", result.barcode)
-            Assert.True(result.backendFailed)
+            Assert.Equal(Some CouponOcrFailure.Backend, result.failure)
         }
 
     [<Theory>]
@@ -551,7 +558,7 @@ type OcrTests(output: ITestOutputHelper) =
                 { new IBotOcr with
                     member _.AnalyzeImageBytes _ =
                         task {
-                            return
+                            return OcrResult.Completed
                                 { RawJson = "{}"
                                   Text = $"Qualifying items can be returned up to\n21/10/26\nSAVE €10\nWhen you spend €50\n{range}" }
                         } }
@@ -643,7 +650,9 @@ type OcrTests(output: ITestOutputHelper) =
 
             let! result = azure.AnalyzeImageBytes(ReadOnlyMemory<byte>([| 1uy; 2uy; 3uy |]))
 
-            Assert.Equal("test content", result.Text)
+            match result with
+            | OcrResult.Completed analysis -> Assert.Equal("test content", analysis.Text)
+            | _ -> failwith "Expected completed OCR"
             match handler.LastUri with
             | null -> failwith "SDK made no request"
             | uri ->
@@ -684,8 +693,7 @@ type OcrTests(output: ITestOutputHelper) =
 
             let! result = azure.AnalyzeImageBytes(ReadOnlyMemory<byte>([| 1uy; 2uy; 3uy |]))
 
-            // Degrades to "no usable OCR text", same contract as every other non-2xx path.
-            Assert.Null(result)
+            Assert.Equal(OcrResult.NoResult, result)
 
             // The whole point of the fix: no Error-level noise for a foreseeable, expected condition.
             let errorLogs = logs |> Seq.filter (fun (_, lvl) -> lvl = LogLevel.Error) |> Seq.toList
@@ -708,16 +716,16 @@ type OcrTests(output: ITestOutputHelper) =
         let azure, _ = azureWithDeadline 3 http
         let! result = azure.AnalyzeImageBytes(ReadOnlyMemory<byte>([| 1uy |])).WaitAsync(TimeSpan.FromSeconds 6.)
         if completes then
-            Assert.Equal("done", result.Text)
-            Assert.Equal(json, result.RawJson)
+            Assert.Equal(OcrResult.Completed { Text = "done"; RawJson = json }, result)
         else
-            Assert.Null(result)
+            Assert.Equal(OcrResult.TimedOut, result)
     }
 
     [<Theory>]
     [<InlineData(1, 1)>]
     [<InlineData(5, 2)>]
-    member _.``Configured deadline cancels a stalled OCR request and returns no analysis``(seconds: int, expectedAttempts: int) = task {
+    [<InlineData(10, 2)>]
+    member _.``Stalled OCR reports a timeout at the deadline or after exhausting retries``(seconds: int, expectedAttempts: int) = task {
         let mutable attempts = 0
         let handler =
             { new HttpMessageHandler() with
@@ -728,8 +736,8 @@ type OcrTests(output: ITestOutputHelper) =
                 } }
         use http = new HttpClient(handler)
         let azure, logs = azureWithDeadline seconds http
-        let! result = azure.AnalyzeImageBytes(ReadOnlyMemory<byte>([| 1uy |])).WaitAsync(TimeSpan.FromSeconds 8.)
-        Assert.Null(result)
+        let! result = azure.AnalyzeImageBytes(ReadOnlyMemory<byte>([| 1uy |])).WaitAsync(TimeSpan.FromSeconds 12.)
+        Assert.Equal(OcrResult.TimedOut, result)
         Assert.Equal(expectedAttempts, attempts)
         Assert.StartsWith("[Warning]", Assert.Single(logs))
     }

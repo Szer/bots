@@ -494,27 +494,29 @@ type CouponOcrEngine(azureTextOcr: IBotOcr, logger: ILogger<CouponOcrEngine>, ti
             let ocrTask =
                 task {
                     use azure = botActivity.StartActivity("couponOcr.azure")
-                    let! analysis, failed =
+                    let! analysis, failure =
                         task {
                             try
-                                let! a = azureTextOcr.AnalyzeImageBytes(imageBytes)
-                                return a, false
+                                match! azureTextOcr.AnalyzeImageBytes(imageBytes) with
+                                | OcrResult.Completed response -> return Some response, None
+                                | OcrResult.NoResult -> return None, None
+                                | OcrResult.TimedOut -> return None, Some CouponOcrFailure.Timeout
                             with ex ->
                                 if not (isNull azure) then
                                     %azure.SetTag("error.type", ex.GetType().FullName)
                                     %azure.SetStatus(ActivityStatusCode.Error)
                                 logger.LogWarning(ex, "Azure OCR backend call failed after retries")
-                                return (null: OcrAnalysis | null), true
+                                return None, Some CouponOcrFailure.Backend
                         }
-                    match Option.ofObj analysis, saveResponse with
+                    match analysis, saveResponse with
                     | Some response, Some save -> do! save response.RawJson
                     | _ -> ()
-                    return analysis, failed
+                    return analysis, failure
                 }
 
             let scanned, managed = tryDecodeBarcode imageBytes
-            let! ocrAnalysis, backendFailed = ocrTask
-            let ocrText = if isNull ocrAnalysis then null else ocrAnalysis.Text
+            let! ocrAnalysis, failure = ocrTask
+            let ocrText = ocrAnalysis |> Option.map _.Text |> Option.toObj
             use parse = botActivity.StartActivity("couponOcr.parse")
 
             let couponValue, minCheck, validFrom, validTo =
@@ -564,5 +566,5 @@ type CouponOcrEngine(azureTextOcr: IBotOcr, logger: ILogger<CouponOcrEngine>, ti
                   validTo = validTo
                   barcode = barcode
                   unexpectedScanPrefix = unexpectedScanPrefix
-                  backendFailed = backendFailed }
+                  failure = failure }
         }

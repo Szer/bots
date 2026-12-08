@@ -4,6 +4,8 @@
 
 `CouponOcrEngine` combines barcode scanning (ZXing) with Azure Document Intelligence text OCR to extract coupon data from photos.
 
+CouponHubBot allows 10 seconds for Azure submission, retries and polling. A timeout preserves any locally decoded barcode and counts as `outcome="timeout"` in `couponhubbot_ocr_read_total` for single photos, captions and albums.
+
 ## Components
 
 - **ZXingCpp** + ImageSharp — EAN-13 scanning on grayscale images, followed by horizontal crops

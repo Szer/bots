@@ -1883,8 +1883,8 @@ UPDATE pending_add_batch_item
 SET status = 'needs_input', failure_note = @reason
 WHERE id = @id AND status = 'pending';
 """
-            let! _ = conn.ExecuteAsync(sql, {| id = itemId; reason = reason |})
-            return ()
+            let! affected = conn.ExecuteAsync(sql, {| id = itemId; reason = reason |})
+            return affected > 0
         }
 
     member _.MarkBatchItemInserted(itemId: int64, couponId: int) =
