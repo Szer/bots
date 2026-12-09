@@ -294,11 +294,11 @@ metric in the bundle shows it already happened.
 
 Every finding issue you create or would create carries a **fingerprint**: a stable key of the
 form `<bot>/monitor/<short-kind>/<stable-detail>`, e.g.
-`vahter/monitor/error-burst/AzureBotOcr` or `coupon/monitor/pod-unhealthy/coupon-bot`. Put it
+`vahter/monitor/error-burst/VisionOcr` or `coupon/monitor/pod-unhealthy/coupon-bot`. Put it
 verbatim, on its own line, in every finding issue body:
 
 ```html
-<!-- agent-fingerprint: vahter/monitor/error-burst/AzureBotOcr -->
+<!-- agent-fingerprint: vahter/monitor/error-burst/VisionOcr -->
 ```
 
 **Immediately after the fingerprint marker, every issue body or comment you write for a

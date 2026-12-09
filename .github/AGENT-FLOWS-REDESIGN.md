@@ -334,7 +334,7 @@ monitor role, so a P1 detected between deploys can also reach the SRE agent.
 Move dedup out of LLM judgment. Every finding issue carries a fingerprint in an HTML comment:
 
 ```html
-<!-- agent-fingerprint: vahter/monitor/error-burst/AzureBotOcr -->
+<!-- agent-fingerprint: vahter/monitor/error-burst/VisionOcr -->
 ```
 
 The gatherer pre-fetches all open **and closed** fingerprints plus `suppressions.json` and

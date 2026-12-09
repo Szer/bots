@@ -113,8 +113,8 @@ curl "https://api.telegram.org/bot<BOT_TELEGRAM_TOKEN>/getWebhookInfo"
 
 ### 5. (Optional) Tweak bot_setting
 
-The dev seed enables OCR. Set `DOCUMENT_INTELLIGENCE_ENDPOINT` and `DOCUMENT_INTELLIGENCE_KEY` in
-`.env.local` for your Document Intelligence resource. To change a database setting mid-session:
+The dev seed enables OCR. Set `AZURE_OCR_ENDPOINT` and `AZURE_OCR_KEY` in
+`.env.local` for your Azure Vision resource. To change a database setting mid-session:
 
 ```bash
 docker exec -it coupon-hub-postgres-dev psql -U admin -d coupon_hub_bot \
@@ -158,9 +158,9 @@ OCR is extracted into `CouponOcrEngine` and tested separately without Docker con
 
 ### Environment Variables (required for Azure calls)
 
-On a cache miss, tests with both variables set call Azure Document Intelligence.
-- `DOCUMENT_INTELLIGENCE_ENDPOINT` — base URL (e.g. `https://<name>.cognitiveservices.azure.com`)
-- `DOCUMENT_INTELLIGENCE_KEY`
+On a cache miss, tests with both variables set call Azure Vision.
+- `AZURE_OCR_ENDPOINT` — base URL (e.g. `https://<name>.cognitiveservices.azure.com`)
+- `AZURE_OCR_KEY`
 
 If not set:
 - If cache files exist in `tests/CouponHubBot.Ocr.Tests/AzureCache/` — tests pass without Azure

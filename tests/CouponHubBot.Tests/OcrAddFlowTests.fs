@@ -75,7 +75,7 @@ FROM coupon_ocr WHERE photo_file_id = @photo;
             let! retained = fixture.QuerySingle<int64>("SELECT count(*) FROM coupon_ocr WHERE photo_file_id = @photo", {| photo = fileId |})
             Assert.Equal(1L, retained)
             let updated = System.Text.Json.Nodes.JsonNode.Parse(rawJson)
-            updated["analyzeResult"]["modelId"] <- System.Text.Json.Nodes.JsonValue.Create("updated-model")
+            updated["modelVersion"] <- System.Text.Json.Nodes.JsonValue.Create("updated-model")
             let updatedJson = updated.ToJsonString()
             do! fixture.SetAzureOcrResponse(200, updatedJson)
             let! repeated = fixture.SendUpdate(makeUpdate ())
@@ -481,7 +481,7 @@ FROM coupon_ocr WHERE photo_file_id = @photo;
 
             do! fixture.SetTelegramFile(fileId, readImageBytes fileName)
             let partialBody =
-                """{"status":"succeeded","analyzeResult":{"apiVersion":"2024-11-30","modelId":"prebuilt-read","stringIndexType":"textElements","content":"SAVE €10\nWhen you spend €50","pages":[]}}"""
+                """{"modelVersion":"2023-10-01","metadata":{"width":100,"height":100},"readResult":{"blocks":[{"lines":[{"text":"SAVE €10","boundingPolygon":[{"x":0,"y":0},{"x":10,"y":0},{"x":10,"y":5},{"x":0,"y":5}],"words":[]},{"text":"When you spend €50","boundingPolygon":[{"x":0,"y":6},{"x":10,"y":6},{"x":10,"y":11},{"x":0,"y":11}],"words":[]}]}]}}"""
             do! fixture.SetAzureOcrResponse(200, partialBody)
 
             let! _ = fixture.SendUpdate(Tg.dmMessage("/add", user))

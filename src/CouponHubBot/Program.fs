@@ -57,8 +57,10 @@ let buildBotConf () =
       AddCouponReminderLookbackDays = getSettingOr "ADD_COUPON_REMINDER_LOOKBACK_DAYS" "2" |> int
       OcrEnabled = getSettingOr "OCR_ENABLED" "false" |> bool.Parse
       OcrMaxFileSizeBytes = getSettingOr "OCR_MAX_FILE_SIZE_BYTES" (string (20L * 1024L * 1024L)) |> int64
-      AzureOcrEndpoint = getSettingOr "DOCUMENT_INTELLIGENCE_ENDPOINT" (getEnvOr "DOCUMENT_INTELLIGENCE_ENDPOINT" "")
-      AzureOcrKey = getEnvOr "DOCUMENT_INTELLIGENCE_KEY" ""
+      AzureOcrEndpoint = getSettingOr "AZURE_OCR_ENDPOINT" (getEnvOr "AZURE_OCR_ENDPOINT" "")
+      AzureOcrKey = getEnvOr "AZURE_OCR_KEY" ""
+      DocumentIntelligenceEndpoint = getSettingOr "DOCUMENT_INTELLIGENCE_ENDPOINT" (getEnvOr "DOCUMENT_INTELLIGENCE_ENDPOINT" "")
+      DocumentIntelligenceKey = getEnvOr "DOCUMENT_INTELLIGENCE_KEY" ""
       FeedbackAdminIds = getSettingOr "FEEDBACK_ADMINS" (getEnvOr "FEEDBACK_ADMINS" "") |> parseAdmins
       GitHubToken = getEnvOr "GITHUB_TOKEN" ""
       GitHubRepo = getSettingOr "GITHUB_REPO" (getEnvOr "GITHUB_REPO" "Szer/bots")
@@ -77,7 +79,9 @@ let ocrConfigOf (c: BotConfiguration) =
       DeadlineSeconds     = 10
       OcrMaxFileSizeBytes = c.OcrMaxFileSizeBytes
       AzureOcrEndpoint    = c.AzureOcrEndpoint
-      AzureOcrKey         = c.AzureOcrKey }
+      AzureOcrKey         = c.AzureOcrKey
+      DocumentIntelligenceEndpoint = c.DocumentIntelligenceEndpoint
+      DocumentIntelligenceKey = c.DocumentIntelligenceKey }
 
 let botConfOptions = LiveOptions(buildBotConf())
 let botOcrOptions  = LiveOptions(ocrConfigOf botConfOptions.Value)
@@ -130,11 +134,7 @@ if botConfOptions.Value.TestMode then
     %builder.Services.AddSingleton<TimeProvider>(fake :> TimeProvider)
 
 %builder.Services.AddSingleton<IOptions<BotOcrConfig>>(botOcrOptions)
-%builder.Services.AddSingleton<IBotOcr>(fun sp ->
-    AzureBotOcr(
-        sp.GetRequiredService<IOptions<BotOcrConfig>>(),
-        sp.GetRequiredService<ILogger<AzureBotOcr>>(),
-        null) :> IBotOcr)
+%builder.Services.AddSingleton<IBotOcr, VisionOcr>()
 
 %builder.Services.AddHttpClient<GitHubService>()
 %builder.Services.AddSingleton<CouponOcrEngine>()

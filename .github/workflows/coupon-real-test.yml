@@ -211,9 +211,6 @@ jobs:
           exit 1
         fi
 
-    - name: Check Document Intelligence configuration
-      run: kubectl -n "$NAMESPACE" get secret bot-document-read -o name
-
     - name: Deploy Postgres
       # Flyway/the seed step below run `docker run ... --network host` on
       # this runner directly, NOT as in-cluster Jobs — they consume zero AKS
@@ -333,6 +330,8 @@ jobs:
         # see the "why" comment in bot-deployment.yaml; do not add it here.
         BOT_TOKEN: ${{ secrets.COUPON_CI_BOT_TOKEN }}
         WEBHOOK_SECRET: ${{ secrets.COUPON_WEBHOOK_SECRET }}
+        OCR_ENDPOINT: ${{ secrets.COUPON_AZURE_OCR_ENDPOINT }}
+        OCR_KEY: ${{ secrets.COUPON_AZURE_OCR_KEY }}
       run: |
         # WEBHOOK_URL drives the bot's own startup-time setWebhook call — see
         # the "Verify webhook self-registration" step below for why CI no
@@ -346,6 +345,8 @@ jobs:
           --from-literal=BOT_TELEGRAM_TOKEN="$BOT_TOKEN" \
           --from-literal=BOT_AUTH_TOKEN="$WEBHOOK_SECRET" \
           --from-literal=ASPNETCORE_URLS="http://0.0.0.0:5000" \
+          --from-literal=AZURE_OCR_ENDPOINT="$OCR_ENDPOINT" \
+          --from-literal=AZURE_OCR_KEY="$OCR_KEY" \
           --from-literal=WEBHOOK_URL="${{ env.PUBLIC_URL }}/bot" \
           --dry-run=client -o yaml \
         | kubectl label -f - coupon-ci=transient --local -o yaml \

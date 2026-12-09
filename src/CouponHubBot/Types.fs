@@ -19,6 +19,8 @@ type BotConfiguration =
       OcrMaxFileSizeBytes: int64
       AzureOcrEndpoint: string
       AzureOcrKey: string
+      DocumentIntelligenceEndpoint: string
+      DocumentIntelligenceKey: string
       FeedbackAdminIds: int64 array
       GitHubToken: string
       GitHubRepo: string
