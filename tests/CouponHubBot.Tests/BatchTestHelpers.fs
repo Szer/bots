@@ -24,14 +24,16 @@ module BatchTestHelpers =
         File.ReadAllBytes(Path.Combine(solutionDirPath, "tests", "CouponHubBot.Ocr.Tests", "Images", fileName))
 
     let readAzureCacheJson (fileName: string) =
-        File.ReadAllText(Path.Combine(solutionDirPath, "tests", "CouponHubBot.Ocr.Tests", "AzureCache", fileName + ".azure.json"))
+        File.ReadAllText(Path.Combine(solutionDirPath, "tests", "CouponHubBot.Ocr.Tests", "AzureCache", "Vision", fileName + ".azure.json"))
 
     let stripBarcodeFromAzureJson (azureJson: string) =
         let json = System.Text.Json.Nodes.JsonNode.Parse(azureJson)
-        let result = json["analyzeResult"]
-        let content = result["content"].GetValue<string>()
-        let stripped = System.Text.RegularExpressions.Regex.Replace(content, @"\b\d{13}\b", "")
-        result["content"] <- System.Text.Json.Nodes.JsonValue.Create(stripped)
+        for block in (json["readResult"]["blocks"]).AsArray() do
+            let lines = block["lines"].AsArray()
+            for i = lines.Count - 1 downto 0 do
+                let text = (lines[i]["text"]).GetValue<string>()
+                if System.Text.RegularExpressions.Regex.IsMatch(text, @"^\d{13}$") then
+                    lines.RemoveAt(i)
         json.ToJsonString()
 
     // ── Call-filter helpers ─────────────────────────────────────────────

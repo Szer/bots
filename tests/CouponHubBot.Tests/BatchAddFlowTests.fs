@@ -331,15 +331,14 @@ type BatchAddFlowTests(fixture: OcrCouponHubTestContainers) =
     }
 
     [<Fact>]
-    let ``Album reports an Azure deadline as a timeout even when the barcode was decoded`` () = task {
+    let ``Album reports an Azure request timeout as a timeout even when the barcode was decoded`` () = task {
         do! setupBatchTest ()
         let user = Tg.user(id = 7091L, username = "album_deadline")
         do! fixture.SetChatMemberStatus(user.Id, "member")
         let fid = "album-deadline"
         do! fixture.SetTelegramFile(fid, readImageBytes "10_50_2026-01-17_2026-01-26_2706688198845.jpg")
-        do! fixture.SetAzureOcrScript([|
-            { status = 200; body = """{"status":"running"}"""; delayMs = 0; errorMode = "" }
-        |])
+        let stalled = { status = 200; body = ""; delayMs = 0; errorMode = "timeout" }
+        do! fixture.SetAzureOcrScript(Array.create 2 stalled)
         let! _ = fixture.SendUpdate(Tg.dmAlbumPhoto(user, $"mg-deadline-{Guid.NewGuid():N}", fileId = fid))
         let! batchId = waitForBatchByUser fixture user.Id 5000
         do! waitForAllItemsTerminal fixture batchId 15000

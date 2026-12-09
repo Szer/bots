@@ -73,14 +73,15 @@ Always parse `call.Body` through `JsonDocument.Parse(...)` and compare strings v
 
 ## FakeAzureOcrApi
 
-The OCR fake accepts a submission and serves the result at the operation URL.
+The OCR fake returns Vision results directly and supports Document Intelligence submission and polling.
 
-- Endpoint: `POST /documentintelligence/documentModels/prebuilt-read:analyze?api-version=2024-11-30`
+- Vision endpoint: `POST /computervision/imageanalysis:analyze`
+- Document Intelligence endpoint: `POST /documentintelligence/documentModels/prebuilt-read:analyze`
 - Test endpoints:
-  - `POST /test/mock/response` with `{ status, body }` — override response (usually `body` from `tests/CouponHubBot.Ocr.Tests/AzureCache/*.azure.json`)
+  - `POST /test/mock/response` with `{ status, body }` — override response (usually `body` from `tests/CouponHubBot.Ocr.Tests/AzureCache/Vision/*.azure.json`)
   - `GET /test/calls` / `DELETE /test/calls` — debug
 
 ## OCR Test Suite (no Docker)
 
 `tests/CouponHubBot.Ocr.Tests/` tests `CouponOcrEngine` against images in `Images/`.
-Azure OCR responses are cached in `AzureCache/` (git-tracked) and can run cache-only without Azure API calls.
+Each image runs against the Vision and Document Intelligence SDKs using separate responses under `AzureCache/Vision/` and `AzureCache/DocumentIntelligence/`.

@@ -123,7 +123,7 @@ type BatchResilienceTests(fixture: OcrCouponHubTestContainers) =
             let goodA = "10_50_2026-01-17_2026-01-26_2706688198845.jpg"
             do! fixture.SetTelegramFile("ae-1", readImageBytes goodA)
 
-            do! fixture.SetAzureOcrResponse(200, """{"status":"succeeded","analyzeResult":{"modelId":"prebuilt-read","content":"","pages":[]}}""")
+            do! fixture.SetAzureOcrResponse(200, """{ "modelVersion":"test", "readResult":{"blocks":[]} }""")
 
             let! _ = fixture.SendUpdate(Tg.dmAlbumPhoto(user, mgid, fileId = "ae-1", messageId = 9501))
             let! batchId = waitForBatchByUser fixture user.Id 5000
