@@ -156,27 +156,15 @@ OCR is extracted into `CouponOcrEngine` and tested separately without Docker con
   - Format: `[couponValue]_[minCheck]_[validFrom]_[validTo]_[barcode].[ext]`
   - Example: `10_50_2025-01-01_2025-02-01_123456789.jpg`
 
-### Environment Variables (required for Azure calls)
+### Replay and refresh
 
-On a cache miss, tests with both variables set call Azure Vision.
-- `AZURE_OCR_ENDPOINT` — base URL (e.g. `https://<name>.cognitiveservices.azure.com`)
-- `AZURE_OCR_KEY`
+Run `dotnet test tests/CouponHubBot.Ocr.Tests -c Release` to replay the same images and assertions for both providers. Their response bodies are stored under `AzureCache/Vision/` and `AzureCache/DocumentIntelligence/`.
 
-If not set:
-- If cache files exist in `tests/CouponHubBot.Ocr.Tests/AzureCache/` — tests pass without Azure
-- If cache miss + no env — test fails with clear error
-
-### Run
+To refresh the recordings with paid Azure calls, supply `AZURE_OCR_ENDPOINT`, `AZURE_OCR_KEY`, `DOCUMENT_INTELLIGENCE_ENDPOINT` and `DOCUMENT_INTELLIGENCE_KEY`, then run:
 
 ```bash
-dotnet test tests/CouponHubBot.Ocr.Tests/CouponHubBot.Ocr.Tests.fsproj -c Release
+OCR_REFRESH_FIXTURES=1 dotnet test tests/CouponHubBot.Ocr.Tests -c Release --filter 'FullyQualifiedName~OCR engine recognizes coupon from file'
 ```
-
-### Azure OCR Cache
-
-- First run creates cache files in `tests/CouponHubBot.Ocr.Tests/AzureCache/`
-- Subsequent runs use cache (no Azure calls)
-- Delete cache files to invalidate
 
 ## Troubleshooting
 

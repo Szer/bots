@@ -24,7 +24,7 @@ module BatchTestHelpers =
         File.ReadAllBytes(Path.Combine(solutionDirPath, "tests", "CouponHubBot.Ocr.Tests", "Images", fileName))
 
     let readAzureCacheJson (fileName: string) =
-        File.ReadAllText(Path.Combine(solutionDirPath, "tests", "CouponHubBot.Ocr.Tests", "AzureCache", fileName + ".azure.json"))
+        File.ReadAllText(Path.Combine(solutionDirPath, "tests", "CouponHubBot.Ocr.Tests", "AzureCache", "Vision", fileName + ".azure.json"))
 
     let stripBarcodeFromAzureJson (azureJson: string) =
         let json = System.Text.Json.Nodes.JsonNode.Parse(azureJson)

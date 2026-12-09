@@ -74,10 +74,6 @@ module private AzureCache =
             // Fallback: put it under base directory (still works, but won't be in repo root).
             Path.Combine(AppContext.BaseDirectory, "AzureCache")
 
-    let cachePathForImageFileName (cacheDir: string) (imageFileName: string) =
-        let safeName = Path.GetFileName(imageFileName)
-        Path.Combine(cacheDir, safeName + ".azure.json")
-
 module private Replay =
     let content (json: string) =
         let stream =
@@ -182,43 +178,46 @@ type OcrTests(output: ITestOutputHelper) =
                 member _.AnalyzeImageBytes _ = task { return OcrResult.NoResult } }
         CouponOcrEngine(azure, Microsoft.Extensions.Logging.Abstractions.NullLogger<CouponOcrEngine>.Instance, TimeProvider.System)
 
-    let buildEngine (imageFileName: string) =
+    let buildEngine provider (imageFileName: string) =
         let logs = ResizeArray<string>()
-        let endpoint = Environment.GetEnvironmentVariable("AZURE_OCR_ENDPOINT")
-        let key = Environment.GetEnvironmentVariable("AZURE_OCR_KEY")
-        let allowNetwork = (not (String.IsNullOrWhiteSpace endpoint) && not (String.IsNullOrWhiteSpace key))
-
-        let effectiveEndpoint = if String.IsNullOrWhiteSpace endpoint then "https://example.com" else endpoint
-        let effectiveKey = if String.IsNullOrWhiteSpace key then "cache-only" else key
-
-        let cacheDir = AzureCache.getCacheDir ()
-        let cachePath = AzureCache.cachePathForImageFileName cacheDir imageFileName
-        let http, saveResponse =
-            if File.Exists(cachePath) then
-                new HttpClient(new VisionReplayHandler(File.ReadAllText(cachePath))), None
-            elif allowNetwork then
-                let save (json: string) = task {
-                    Directory.CreateDirectory(cacheDir) |> ignore
-                    do! File.WriteAllTextAsync(cachePath, json)
-                }
-                new HttpClient(), Some save
-            else
-                failwithf "Missing OCR fixture %s" cachePath
-
-        let ocrOptions: IOptions<BotOcrConfig> =
+        let refresh = Environment.GetEnvironmentVariable("OCR_REFRESH_FIXTURES") = "1"
+        let cacheDir = Path.Combine(AzureCache.getCacheDir (), provider)
+        let cachePath = Path.Combine(cacheDir, imageFileName + ".azure.json")
+        let configValue name offlineValue =
+            if refresh then Environment.GetEnvironmentVariable(name) else offlineValue
+        let config =
             LiveOptions(
-                // Keep OCR enabled so we always go through HttpClient (cache handler may short-circuit).
                 { OcrEnabled = true
-                  DeadlineSeconds = BotOcrConfig.DefaultDeadlineSeconds
+                  DeadlineSeconds = 10
                   OcrMaxFileSizeBytes = 50L * 1024L * 1024L
-                  AzureOcrEndpoint = effectiveEndpoint
-                  AzureOcrKey = effectiveKey
-                  DocumentIntelligenceEndpoint = ""
-                  DocumentIntelligenceKey = "" })
-        // Route the SDK through the cache-replay HttpClient via Azure.Core's transport seam.
+                  AzureOcrEndpoint = configValue "AZURE_OCR_ENDPOINT" "https://vision.example"
+                  AzureOcrKey = configValue "AZURE_OCR_KEY" "replay"
+                  DocumentIntelligenceEndpoint = configValue "DOCUMENT_INTELLIGENCE_ENDPOINT" "https://document.example"
+                  DocumentIntelligenceKey = configValue "DOCUMENT_INTELLIGENCE_KEY" "replay" })
+        let http =
+            match refresh, provider with
+            | true, _ -> new HttpClient()
+            | false, "Vision" -> new HttpClient(new VisionReplayHandler(File.ReadAllText(cachePath)))
+            | false, "DocumentIntelligence" -> new HttpClient(new DocumentReplayHandler(File.ReadAllText(cachePath)))
+            | _ -> invalidArg (nameof provider) provider
         let transport = new Azure.Core.Pipeline.HttpClientTransport(http)
         let azure =
-            VisionOcr(ocrOptions, XUnitLogging.XUnitLogger<VisionOcr>(output, logs), transport) :> IBotOcr
+            match provider with
+            | "Vision" -> VisionOcr(config, XUnitLogging.XUnitLogger<VisionOcr>(output, logs), transport) :> IBotOcr
+            | "DocumentIntelligence" -> DocumentIntelligenceOcr(config, XUnitLogging.XUnitLogger<DocumentIntelligenceOcr>(output, logs), transport) :> IBotOcr
+            | _ -> invalidArg (nameof provider) provider
+        let saveResponse =
+            if refresh then
+                Some (fun (json: string) -> task {
+                    %Directory.CreateDirectory(cacheDir)
+                    let temp = cachePath + "." + Guid.NewGuid().ToString("N")
+                    try
+                        do! File.WriteAllTextAsync(temp, json)
+                        File.Move(temp, cachePath, true)
+                    finally
+                        File.Delete(temp)
+                })
+            else None
 
         // Freeze "now" to 2026 so year inference is stable.
         let timeProvider =
@@ -226,7 +225,7 @@ type OcrTests(output: ITestOutputHelper) =
 
         let engine: CouponOcrEngine =
             CouponOcrEngine(azure, XUnitLogging.XUnitLogger<CouponOcrEngine>(output, logs), timeProvider)
-        engine, http, logs, saveResponse
+        engine, http, saveResponse
 
     [<Theory>]
     [<InlineData("2054.jpg", "2707300564987")>]
@@ -488,66 +487,50 @@ type OcrTests(output: ITestOutputHelper) =
             Assert.Null(result.barcode)
         }
 
-    [<Theory>]
-    [<InlineData("10_50_01-04_01-13_2706602781191.jpg")>]
-    [<InlineData("10_50_01-06_01-15_2706643333717.jpg")>]
-    [<InlineData("10_50_01-12_01-21_2706513420233.jpg")>]
-    [<InlineData("10_50_01-12_01-21_2706530490622.jpg")>]
-    [<InlineData("10_50_01-14_01-23_2706658654210.jpg")>]
-    [<InlineData("10_50_01-19_01-28_2706613152454.jpg")>]
-    [<InlineData("10_50_01-21_01-30_2706616470579.jpg")>]
-    [<InlineData("5_25_01-15_01-21_2706528422291.jpg")>]
-    [<InlineData("5_25_01-15_01-21_2706666377231.jpg")>]
-    [<InlineData("5_25_01-15_01-21_2706684806638.jpg")>]
-    [<InlineData("5_25_2026-02-08_2026-02-14_2706726228947.jpg")>]
-    [<InlineData("5_25_2026-04-05_2026-04-15_2706873139950.jpg")>]
-    [<InlineData("10_50_2026-01-11_2026-01-20_2706678568818.jpg")>]
-    [<InlineData("10_50_2026-01-17_2026-01-26_2706688198838.jpg")>]
-    [<InlineData("10_50_2026-01-17_2026-01-26_2706688198845.jpg")>]
-    [<InlineData("10_50_2026-01-17_2026-01-26_2706688198821.jpg")>]
-    [<InlineData("10_50_2026-09-24_2026-10-03_2707322589159.jpg")>]
-    [<InlineData("5_25_2026-09-07_2026-09-13_2707288849571.jpg")>]
-    member _.``OCR engine recognizes coupon from file``(fileName: string) =
-        task {
-            let imagesDir = Path.Combine(AppContext.BaseDirectory, "Images")
-            if not (Directory.Exists imagesDir) then
-                failwithf "Images folder not found at '%s'. Place test images under tests/CouponHubBot.Ocr.Tests/Images/." imagesDir
+    static member OcrFixtureCases =
+        let images =
+            [ "10_50_01-04_01-13_2706602781191.jpg", true, true
+              "10_50_01-06_01-15_2706643333717.jpg", true, true
+              "10_50_01-12_01-21_2706513420233.jpg", true, true
+              "10_50_01-12_01-21_2706530490622.jpg", true, true
+              "10_50_01-14_01-23_2706658654210.jpg", true, true
+              "10_50_01-19_01-28_2706613152454.jpg", true, true
+              "10_50_01-21_01-30_2706616470579.jpg", true, true
+              "5_25_01-15_01-21_2706528422291.jpg", true, true
+              "5_25_01-15_01-21_2706666377231.jpg", true, true
+              "5_25_01-15_01-21_2706684806638.jpg", true, true
+              "5_25_2026-02-08_2026-02-14_2706726228947.jpg", true, true
+              "5_25_2026-04-05_2026-04-15_2706873139950.jpg", true, true
+              "10_50_2026-01-11_2026-01-20_2706678568818.jpg", true, true
+              "10_50_2026-01-17_2026-01-26_2706688198838.jpg", true, true
+              "10_50_2026-01-17_2026-01-26_2706688198845.jpg", true, true
+              "10_50_2026-01-17_2026-01-26_2706688198821.jpg", true, true
+              "10_50_2026-09-24_2026-10-03_2707322589159.jpg", true, true
+              "5_25_2026-09-07_2026-09-13_2707288849571.jpg", true, true
+              "5_25_2026-01-11_2026-01-17_2706653336241.jpg", false, false
+              "5_25_2026-01-20_2026-01-26_2706680353051.jpg", true, false ]
+        let cases = TheoryData<string, string, bool, bool>()
+        for fileName, checkEndDate, checkBarcode in images do
+            for provider in [ "Vision"; "DocumentIntelligence" ] do
+                cases.Add(provider, fileName, checkEndDate, checkBarcode)
+        cases
 
-            let path = Path.Combine(imagesDir, fileName)
-            if not (File.Exists(path)) then
-                failwithf "Image file not found: '%s' (looked in '%s')" fileName imagesDir
-
-            let engine, http, logs, saveResponse = buildEngine fileName
-            use _http = http
-
-            let nameNoExt = Path.GetFileNameWithoutExtension(path)
-            let expected = Parsing.parseExpectedFromFileName nameNoExt
-
-            let bytes = File.ReadAllBytes(path)
-            let! res = engine.Recognize(ReadOnlyMemory<byte>(bytes), ?saveResponse = saveResponse)
-
-            // couponValue
-            Assert.True(res.couponValue.HasValue, $"Expected couponValue from '{nameNoExt}'")
-            Assert.Equal(expected.CouponValue, res.couponValue.Value)
-
-            // minCheck
-            Assert.True(res.minCheck.HasValue, $"Expected minCheck from '{nameNoExt}'")
-            Assert.Equal(expected.MinCheck, res.minCheck.Value)
-
-            // validFrom
-            Assert.True(res.validFrom.HasValue, $"Expected validFrom from '{nameNoExt}'")
-            Assert.Equal(expected.ValidFrom, res.validFrom.Value.Date)
-
-            // validTo
-            Assert.True(res.validTo.HasValue, $"Expected validTo from '{nameNoExt}'")
-            Assert.Equal(expected.ValidTo, res.validTo.Value.Date)
-
-            // barcode
-            if String.IsNullOrWhiteSpace res.barcode then
-                let dump = String.concat "\n" (Seq.toList logs)
-                failwithf "Expected barcode from '%s'\n\nLogs:\n%s" nameNoExt dump
-            Assert.Equal(expected.Barcode, res.barcode)
-        }
+    [<Theory; MemberData(nameof OcrTests.OcrFixtureCases)>]
+    member _.``OCR engine recognizes coupon from file``(provider: string, fileName: string, checkEndDate: bool, checkBarcode: bool) = task {
+        let expected = Parsing.parseExpectedFromFileName (Path.GetFileNameWithoutExtension(fileName))
+        let engine, http, saveResponse = buildEngine provider fileName
+        use _http = http
+        let bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Images", fileName))
+        let! result = engine.Recognize(ReadOnlyMemory<byte>(bytes), ?saveResponse = saveResponse)
+        Assert.Equal(Nullable expected.CouponValue, result.couponValue)
+        Assert.Equal(Nullable expected.MinCheck, result.minCheck)
+        Assert.True(result.validFrom.HasValue)
+        Assert.Equal(expected.ValidFrom, result.validFrom.Value.Date)
+        if checkEndDate then
+            Assert.True(result.validTo.HasValue)
+            Assert.Equal(expected.ValidTo, result.validTo.Value.Date)
+        if checkBarcode then Assert.Equal(expected.Barcode, result.barcode)
+    }
 
     [<Theory>]
     [<InlineData("Coupon valid from 24/09/26 to 03/10", "2026-09-24", "2026-10-03")>]
@@ -585,63 +568,6 @@ type OcrTests(output: ITestOutputHelper) =
             Assert.Equal(Nullable(Parsing.parseDate endDate), result.validTo)
             Assert.Equal(Nullable 10m, result.couponValue)
             Assert.Equal(Nullable 50m, result.minCheck)
-        }
-
-    [<Theory>]
-    // Low-quality images: assert only fields that are reliable for this file.
-    // Pass null for fields we intentionally do not assert.
-    [<InlineData("5_25_2026-01-11_2026-01-17_2706653336241.jpg", "5", "25", "2026-01-11", null, null)>]
-    [<InlineData("5_25_2026-01-20_2026-01-26_2706680353051.jpg", "5", "25", "2026-01-20", "2026-01-26", null)>]
-    member _.``OCR engine recognizes coupon from low quality file``(
-        fileName: string,
-        expectedCouponValue: string,
-        expectedMinCheck: string,
-        expectedValidFrom: string,
-        expectedValidTo: string,
-        expectedBarcode: string
-    ) =
-        task {
-            let imagesDir = Path.Combine(AppContext.BaseDirectory, "Images")
-            if not (Directory.Exists imagesDir) then
-                failwithf "Images folder not found at '%s'. Place test images under tests/CouponHubBot.Ocr.Tests/Images/." imagesDir
-
-            let path = Path.Combine(imagesDir, fileName)
-            if not (File.Exists(path)) then
-                failwithf "Image file not found: '%s' (looked in '%s')" fileName imagesDir
-
-            let engine, http, logs, saveResponse = buildEngine fileName
-            use _http = http
-
-            let bytes = File.ReadAllBytes(path)
-            let! res = engine.Recognize(ReadOnlyMemory<byte>(bytes), ?saveResponse = saveResponse)
-
-            let assertMoney (label: string) (expected: string) (actual: Nullable<decimal>) =
-                let exp = Decimal.Parse(expected, NumberStyles.Number, CultureInfo.InvariantCulture)
-                Assert.True(actual.HasValue, $"Expected {label} from '{fileName}'")
-                Assert.Equal(exp, actual.Value)
-
-            let assertDate (label: string) (expected: string) (actual: Nullable<DateTime>) =
-                let exp = Parsing.parseDate expected
-                Assert.True(actual.HasValue, $"Expected {label} from '{fileName}'")
-                Assert.Equal(exp, actual.Value.Date)
-
-            // couponValue + minCheck always asserted for low-quality list
-            assertMoney "couponValue" expectedCouponValue res.couponValue
-            assertMoney "minCheck" expectedMinCheck res.minCheck
-
-            // validFrom/validTo: only if expected is provided (non-null)
-            if not (isNull expectedValidFrom) then
-                assertDate "validFrom" expectedValidFrom res.validFrom
-
-            if not (isNull expectedValidTo) then
-                assertDate "validTo" expectedValidTo res.validTo
-
-            // barcode: only assert if expected is provided (non-null)
-            if not (isNull expectedBarcode) then
-                if String.IsNullOrWhiteSpace res.barcode then
-                    let dump = String.concat "\n" (Seq.toList logs)
-                    failwithf "Expected barcode from '%s'\n\nLogs:\n%s" fileName dump
-                Assert.Equal(expectedBarcode, res.barcode)
         }
 
     [<Fact>]

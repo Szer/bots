@@ -37,7 +37,7 @@ Generation checks the number’s format and checksum and decodes the image back 
 
 ## Caching (for tests)
 
-`tests/CouponHubBot.Ocr.Tests/AzureCache/` stores Azure OCR responses as `*.azure.json` files. These are git-tracked so tests can run without Azure API keys (cache-only mode).
+`tests/CouponHubBot.Ocr.Tests/AzureCache/` stores the responses for each test image in separate `Vision` and `DocumentIntelligence` directories. These are git-tracked so tests can run without Azure API keys (cache-only mode).
 
 ## Configuration
 

@@ -18,8 +18,7 @@ type OcrAddFlowTests(fixture: OcrCouponHubTestContainers) =
     let readImageBytes (fileName: string) =
         File.ReadAllBytes(Path.Combine(solutionDirPath, "tests", "CouponHubBot.Ocr.Tests", "Images", fileName))
 
-    let readAzureCacheJson (fileName: string) =
-        File.ReadAllText(Path.Combine(solutionDirPath, "tests", "CouponHubBot.Ocr.Tests", "AzureCache", fileName + ".azure.json"))
+    let readAzureCacheJson = BatchTestHelpers.readAzureCacheJson
 
     [<Theory>]
     [<InlineData("single")>]
