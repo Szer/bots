@@ -5,6 +5,7 @@ open System.Data
 open System.Runtime.ExceptionServices
 open System.Threading.Tasks
 open Dapper
+open Microsoft.Extensions.Options
 open Npgsql
 open CouponHubBot
 open CouponHubBot.Utils
@@ -180,7 +181,7 @@ type MembershipCacheEntry =
       is_member: Nullable<bool>
       checked_at: DateTime }
 
-type DbService(connString: string, timeProvider: TimeProvider, maxTakenCoupons: int) =
+type DbService(connString: string, timeProvider: TimeProvider, options: IOptions<BotConfiguration>) =
     let utcNow () = timeProvider.GetUtcNow().UtcDateTime
     let todayUtc () = DateOnly.FromDateTime(utcNow ())
 
@@ -332,24 +333,18 @@ LIMIT 1;
                     do! tx.RollbackAsync()
                     return AddCouponResult.DuplicatePhoto dupPhoto
                 else
-                    // Check duplicate by barcode only when barcode is known.
                     let hasBarcode = not (String.IsNullOrWhiteSpace barcodeText)
-                    
-                    // Query duplicate barcode id only when barcode is known; otherwise treat as no-dup (0).
-                    // Status list must match coupon_barcode_active_uniq's predicate (V18__coupon_reported_status.sql)
-                    // so this check doesn't reject re-adds the index would happily allow — e.g. a barcode whose
-                    // only prior row was voided or used. NOTE: unlike the index (and the 23505 race-recovery
-                    // lookup below), this check intentionally keeps `expires_at >= @today` instead of exact
-                    // equality — it's a broader, deliberate guard against re-adding the same physical coupon
-                    // under a different (e.g. mistyped) future expiry date, not a stand-in for the unique index.
-                    //language=postgresql
+                    if hasBarcode then
+                        do! conn.ExecuteAsync("SELECT pg_advisory_xact_lock(1, hashtext(@barcode))", {| barcode = barcodeText |}, tx) |> taskIgnore
+
                     let dupBarcodeSql =
                         """
 SELECT id
 FROM coupon
 WHERE barcode_text = @barcode_text
-  AND expires_at >= @today
-  AND status IN ('available', 'taken', 'reported')
+  AND (created_at + make_interval(months => @months) > CURRENT_TIMESTAMP
+       OR (expires_at >= @today AND status IN ('available', 'taken', 'reported')))
+ORDER BY created_at DESC, id DESC
 LIMIT 1;
 """
 
@@ -358,6 +353,7 @@ LIMIT 1;
                             conn.QuerySingleOrDefaultAsync<int>(
                                 dupBarcodeSql,
                                 {| barcode_text = barcodeText
+                                   months = options.Value.BarcodeReuseMonths
                                    today = todayUtc |},
                                 tx
                             )
@@ -547,7 +543,7 @@ ORDER BY c.taken_at DESC NULLS LAST, c.id DESC;
             let sql =
                 """
 SELECT event_type, COUNT(*)::bigint AS count
-FROM coupon_event
+FROM coupon_accounting_event
 WHERE COALESCE(subject_user_id, user_id) = @user_id
 GROUP BY event_type;
 """
@@ -597,7 +593,7 @@ SELECT
      + COALESCE(SUM(c.value) FILTER (WHERE e.event_type = 'returned_reverted'), 0)
      - COALESCE(SUM(c.value) FILTER (WHERE e.event_type = 'reported'), 0)
      + COALESCE(SUM(c.value) FILTER (WHERE e.event_type = 'reported_reverted'), 0) AS taken_value
-FROM coupon_event e
+FROM coupon_accounting_event e
 JOIN coupon c ON c.id = e.coupon_id
 WHERE COALESCE(e.subject_user_id, e.user_id) = @user_id
   AND e.event_type IN ('added', 'added_reverted', 'taken', 'taken_reverted', 'returned', 'returned_reverted', 'reported', 'reported_reverted');
@@ -680,7 +676,7 @@ WITH added AS (
             + COALESCE(SUM(c.value) FILTER (WHERE e.event_type = 'returned_reverted'), 0)
             - COALESCE(SUM(c.value) FILTER (WHERE e.event_type = 'reported'), 0)
             + COALESCE(SUM(c.value) FILTER (WHERE e.event_type = 'reported_reverted'), 0) AS val
-    FROM coupon_event e
+    FROM coupon_accounting_event e
     JOIN coupon c ON c.id = e.coupon_id
     WHERE e.event_type IN ('taken', 'taken_reverted', 'returned', 'returned_reverted', 'reported', 'reported_reverted')
     GROUP BY COALESCE(e.subject_user_id, e.user_id)
@@ -797,7 +793,7 @@ WHERE taken_by = @taker_id
                     tx
                 )
 
-            if takenCount >= maxTakenCoupons then
+            if takenCount >= options.Value.MaxTakenCoupons then
                 do! tx.RollbackAsync()
                 return LimitReached
             else

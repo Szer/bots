@@ -20,6 +20,7 @@ type GitHubServiceIsConfiguredTests() =
           ReminderRunOnStart = false
           AddCouponReminderLookbackDays = 2
           OcrEnabled = false
+          BarcodeReuseMonths = 12
           OcrMaxFileSizeBytes = 0L
           AzureOcrEndpoint = ""
           AzureOcrKey = ""

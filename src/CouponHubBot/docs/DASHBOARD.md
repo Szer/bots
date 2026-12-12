@@ -39,6 +39,8 @@ Open reservations and reservations closed by voiding are excluded from hold dura
 
 The selected period applies to the take or add timestamp, with outcomes included through the snapshot time. The table includes historical registered users, including former members; pooled averages weight actions rather than averaging users' averages.
 
+A reservation closed by a void contributes only to “Аннулировано на руках”. The member’s take count, mean days remaining at take, and return-rate denominator exclude it.
+
 Four fixed period snapshots are cached for fifteen minutes per replica. Concurrent refreshes share a single query; sorting and filtering happen locally and never change the baseline. There is no automatic statistics refresh.
 
 ## Color signals

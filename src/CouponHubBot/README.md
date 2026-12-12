@@ -29,6 +29,8 @@ Telegram bot for collaborative coupon management in a private Russian-speaking c
 
 ### Rules
 
+A known barcode can be uploaded again after `COUPON_BARCODE_REUSE_MONTHS` calendar months (default 12) from its last accepted upload, once the prior coupon is out of circulation. Members can ask an admin in the community chat to undo an incorrect action on the original coupon ID.
+
 - **Take limit**: max **4** coupons at a time (race-safe)
 - **Expired coupons**: hidden from available list, cannot be taken
 

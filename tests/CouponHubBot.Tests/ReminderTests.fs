@@ -169,21 +169,26 @@ ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
                     """
 INSERT INTO "user"(id, username, first_name, created_at, updated_at)
 VALUES (501,'u501','U501',NOW(),NOW()),
-       (502,'u502','U502',NOW(),NOW())
+       (502,'u502','U502',NOW(),NOW()),
+       (710401,'withdrawn_holder','Holder',NOW(),NOW())
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO coupon(id, owner_id, photo_file_id, value, min_check, expires_at, status)
 VALUES
   (7101,501,'p-7101',10.00,50.00,'2026-02-01','used'),
   (7102,501,'p-7102',10.00,50.00,'2026-02-01','used'),
-  (7103,502,'p-7103',10.00,50.00,'2026-02-01','available')
+  (7103,502,'p-7103',10.00,50.00,'2026-02-01','available'),
+  (7104,502,'p-7104',10.00,50.00,'2026-02-01','voided')
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO coupon_event(coupon_id, user_id, event_type, created_at)
 VALUES
   (7101,501,'used','2026-01-18T10:00:00Z'),
   (7102,501,'used','2026-01-18T11:00:00Z'),
-  (7103,502,'added','2026-01-18T12:00:00Z');
+  (7103,502,'added','2026-01-18T12:00:00Z'),
+  (7104,502,'added','2026-01-18T13:00:00Z'),
+  (7104,710401,'taken','2026-01-18T14:00:00Z'),
+  (7104,502,'voided','2026-01-18T15:00:00Z');
 """
                 )
                 :> Task
@@ -207,6 +212,7 @@ VALUES
 
             Assert.True(has "Статистика за всё время (использовано/добавлено)",
                 "Expected all-time stats message in group on first Tuesday of month")
+            Assert.False(has "@withdrawn_holder")
         }
 
     [<Fact>]

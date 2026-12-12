@@ -16,6 +16,7 @@ type BotConfiguration =
       /// "add coupons" nag repeats after a `used`. 0 or less turns the nag off entirely.
       AddCouponReminderLookbackDays: int
       OcrEnabled: bool
+      BarcodeReuseMonths: int
       OcrMaxFileSizeBytes: int64
       AzureOcrEndpoint: string
       AzureOcrKey: string

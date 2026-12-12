@@ -29,13 +29,14 @@ live AS (
  (SELECT unnest(stack) AS id FROM replay WHERE rn=n) l USING(id)
 ),
 seq AS (
- SELECT l.*,lead(event_type) OVER w AS next_type,
+ SELECT l.*,CASE WHEN v.take_id IS NOT NULL THEN 'voided' ELSE lead(event_type) OVER w END AS next_type,
  lead(created_at) OVER w AS next_at,lead(user_id) OVER w AS next_user
- FROM live l WINDOW w AS (PARTITION BY coupon_id ORDER BY created_at,id)
+ FROM live l LEFT JOIN coupon_voided_take v ON v.take_id=l.id AND v.voided_at <= (SELECT end_at FROM bounds)
+ WINDOW w AS (PARTITION BY coupon_id ORDER BY created_at,id)
 ),
 takes AS (
  SELECT s.*,c.expires_at,
- c.expires_at-(s.created_at AT TIME ZONE 'Europe/Dublin')::date AS days_left,
+ CASE WHEN next_type IS DISTINCT FROM 'voided' THEN c.expires_at-(s.created_at AT TIME ZONE 'Europe/Dublin')::date END AS days_left,
  CASE WHEN next_type IN ('used','returned','reported') AND next_user=user_id
  THEN extract(epoch FROM s.next_at-s.created_at)/3600 END AS hold_hours,
  CASE WHEN next_type='returned' AND next_user=user_id THEN
@@ -47,10 +48,10 @@ adds AS (
  FROM live l JOIN coupon c ON c.id=l.coupon_id WHERE event_type='added' AND l.created_at >= (SELECT start_at FROM bounds)
 ),
 ta AS (
- SELECT user_id,count(*) AS takes,round(avg(days_left),2) AS take_days,
+ SELECT user_id,count(days_left) AS takes,round(avg(days_left),2) AS take_days,
  count(hold_hours) AS resolved,round(avg(hold_hours),2) AS hold_hours,
  count(*) FILTER(WHERE next_type='returned' AND next_user=user_id) AS returns,
- round(100.0*count(*) FILTER(WHERE next_type='returned' AND next_user=user_id)/nullif(count(*),0),2) AS return_pct,
+ round(100.0*count(*) FILTER(WHERE next_type='returned' AND next_user=user_id)/nullif(count(days_left),0),2) AS return_pct,
  round(avg(hold_hours) FILTER(WHERE next_type='returned'),2) AS return_hold_hours,
  round(avg(return_days_left),2) AS return_days,
  count(*) FILTER(WHERE return_days_left<=1) AS late_returns,
