@@ -30,6 +30,9 @@ Native library load or decode failures fall back to the managed decoder. The Lin
 
 `CouponOCR` contains optional fields: `value`, `min_check`, `expires_at`, `barcode_text`. Any combination may be present. The result is **always a pre-fill suggestion** — the user confirms final values in the wizard.
 
+For wallet screenshots, a validity range takes its end year from the range itself or from an `Expires` date with the same day and month.
+A December–January range without a printed year starts this year when scanned in December and ends this year otherwise.
+
 ## Barcode images
 
 The individual coupon menu’s «Сгенерировать баркод» button sends a lossless Dunnes-style coupon card with stored amounts and validity dates, a spending condition and an EAN-13 barcode with quiet zones and readable digits.

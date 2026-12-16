@@ -43,7 +43,7 @@ module private CouponOcrParsing =
         | "dec" | "december" -> Some 12
         | _ -> None
 
-    let tryParseDateAny (nowUtc: DateTime) (s: string) =
+    let private tryParseNumericDate (nowUtc: DateTime) (s: string) =
         let styles = DateTimeStyles.AssumeUniversal ||| DateTimeStyles.AdjustToUniversal
         let culture = CultureInfo.InvariantCulture
 
@@ -76,37 +76,62 @@ module private CouponOcrParsing =
             if DateTime.TryParseExact(s, formatsNoYear, culture, DateTimeStyles.None, &md) then
                 Some (DateTime(nowUtc.Year, md.Month, md.Day, 0, 0, 0, DateTimeKind.Utc))
             else
-                // 3) Month name without year (e.g. "15 Jan", "Jan 15").
-                let m1 = Regex.Match(s, @"(?i)\b(?<day>\d{1,2})\s*(?<mon>jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t)?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b")
-                let m2 = Regex.Match(s, @"(?i)\b(?<mon>jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t)?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s*(?<day>\d{1,2})\b")
-                let m = if m1.Success then m1 else m2
-                if m.Success then
-                    match Int32.TryParse(m.Groups.["day"].Value), monthNumber m.Groups.["mon"].Value with
-                    | (true, d), Some mo ->
-                        try Some (DateTime(nowUtc.Year, mo, d, 0, 0, 0, DateTimeKind.Utc))
-                        with _ -> None
-                    | _ -> None
-                else
-                    None
+                None
 
-    let private monthNameRegex =
-        @"jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t)?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"
+    type private NamedDate = { Day: int; Month: int; Year: int option }
+
+    let private namedDatePattern (prefix: string) =
+        let day = $@"(?<{prefix}Day>\d{{1,2}})"
+        let month = $@"(?<{prefix}Month>jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t)?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+        $@"(?:{day}\s*{month}|{month}\s*{day})(?:\s+(?<{prefix}Year>\d{{4}}))?"
+
+    let private namedDate = namedDatePattern ""
+    let private walletRange = $"""(?i)\bvalid\s+{namedDatePattern "start"}\s*[-–]\s*{namedDatePattern "end"}\b"""
+
+    let private readNamedDate (prefix: string) (m: Match) =
+        let field name = m.Groups.[prefix + name].Value
+        match Int32.TryParse(field "Day"), monthNumber (field "Month") with
+        | (true, day), Some month ->
+            let year =
+                match Int32.TryParse(field "Year") with
+                | true, y -> Some y
+                | _ -> None
+            Some { Day = day; Month = month; Year = year }
+        | _ -> None
+
+    let private dateInYear year date =
+        if year >= 1 && year <= 9999 && date.Day >= 1 && date.Day <= DateTime.DaysInMonth(year, date.Month) then
+            Some(DateTime(year, date.Month, date.Day, 0, 0, 0, DateTimeKind.Utc))
+        else None
+
+    let private tryWalletRange (nowUtc: DateTime) text (range: Match) =
+        match readNamedDate "start" range, readNamedDate "end" range with
+        | Some first, Some last ->
+            let expiryYear =
+                last.Year |> Option.orElseWith (fun () ->
+                    Regex.Matches(text, $@"(?i)\bexpires\s+{namedDate}\b")
+                    |> Seq.choose (readNamedDate "")
+                    |> Seq.tryPick (fun expiry ->
+                        if expiry.Day = last.Day && expiry.Month = last.Month then expiry.Year else None))
+            let rollover = if first.Month = 12 && last.Month = 1 then 1 else 0
+            let startYear, endYear =
+                match first.Year, expiryYear with
+                | Some a, Some b -> a, b
+                | Some a, None -> a, a + rollover
+                | None, Some b -> b - rollover, b
+                | None, None ->
+                    let endYear = if nowUtc.Month = 12 then nowUtc.Year + rollover else nowUtc.Year
+                    endYear - rollover, endYear
+            Option.map2 (fun a b -> a, b) (dateInYear startYear first) (dateInYear endYear last)
+        | _ -> None
 
     let tryParseValidRange (nowUtc: DateTime) (text: string) =
         if String.IsNullOrWhiteSpace text then
             None
         else
-            // Common screenshot layout: "Valid 14 Jan - 23 Jan"
-            let m1 =
-                Regex.Match(
-                    text,
-                    $@"(?i)\bvalid\s+(?<a>\d{{1,2}}\s*(?:{monthNameRegex}))\s*[-–]\s*(?<b>\d{{1,2}}\s*(?:{monthNameRegex}))\b"
-                )
-
-            if m1.Success then
-                match tryParseDateAny nowUtc m1.Groups.["a"].Value, tryParseDateAny nowUtc m1.Groups.["b"].Value with
-                | Some a, Some b -> Some(a.Date, b.Date)
-                | _ -> None
+            let range = Regex.Match(text, walletRange)
+            if range.Success then
+                tryWalletRange nowUtc text range
             else
                 // Text coupon layout: "Coupon valid from 11/01/26 to 20/01/26"
                 let m2 =
@@ -115,7 +140,7 @@ module private CouponOcrParsing =
                         @"(?i)\bvalid\s+from\s+(?<a>\d{1,4}[./-]\d{1,2}[./-]\d{1,4})\s+to\s+(?<b>\d{1,4}[./-]\d{1,2}(?:[./-]\d{1,4})?)\b(?!\d|[./-]\d)"
                     )
                 if m2.Success then
-                    match tryParseDateAny nowUtc m2.Groups.["a"].Value with
+                    match tryParseNumericDate nowUtc m2.Groups.["a"].Value with
                     | Some a ->
                         let endText = m2.Groups.["b"].Value
                         let parts = endText.Split([| '/'; '.'; '-' |])
@@ -124,12 +149,12 @@ module private CouponOcrParsing =
                             | [| day; month |]
                             | [| day; month; _ |] when parts.Length = 2 || parts[2].Length = 1 ->
                                 let inferred =
-                                    match tryParseDateAny nowUtc $"{day}/{month}/{a.Year}" with
-                                    | Some b when b < a -> tryParseDateAny nowUtc $"{day}/{month}/{a.Year + 1}"
+                                    match tryParseNumericDate nowUtc $"{day}/{month}/{a.Year}" with
+                                    | Some b when b < a -> tryParseNumericDate nowUtc $"{day}/{month}/{a.Year + 1}"
                                     | result -> result
                                 inferred |> Option.filter (fun b ->
                                     parts.Length = 2 || b.ToString("yy", CultureInfo.InvariantCulture).StartsWith(parts[2]))
-                            | _ -> tryParseDateAny nowUtc endText
+                            | _ -> tryParseNumericDate nowUtc endText
                         endDate |> Option.map (fun b -> a.Date, b.Date)
                     | None -> None
                 else
@@ -183,7 +208,7 @@ module private CouponOcrParsing =
                 // 1) Full numeric date (with year): 2026-01-11, 11/01/26, 11.01.2026
                 Regex.Matches(text, @"(?<d>\d{1,4})[./-](?<m>\d{1,2})[./-](?<y>\d{1,4})")
                 |> Seq.cast<Match>
-                |> Seq.choose (fun m -> tryParseDateAny nowUtc m.Value)
+                |> Seq.choose (fun m -> tryParseNumericDate nowUtc m.Value)
 
             let monthDayDates =
                 // 2) Month/day without year: 01-15, 1/5, etc (screenshots)
@@ -201,15 +226,14 @@ module private CouponOcrParsing =
                         if Regex.IsMatch(around, @"(?i)\bstamps?\b") then
                             None
                         else
-                            tryParseDateAny nowUtc v
+                            tryParseNumericDate nowUtc v
                     else
-                        tryParseDateAny nowUtc v)
+                        tryParseNumericDate nowUtc v)
 
             let monthNameDates =
-                // 3) Month names: "15 Jan" / "Jan 15"
-                Regex.Matches(text, @"(?i)\b(?:\d{1,2}\s*(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t)?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t)?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s*\d{1,2})\b")
-                |> Seq.cast<Match>
-                |> Seq.choose (fun m -> tryParseDateAny nowUtc m.Value)
+                Regex.Matches(text, $@"(?i)\b{namedDate}\b")
+                |> Seq.choose (readNamedDate "")
+                |> Seq.choose (fun date -> dateInYear (defaultArg date.Year nowUtc.Year) date)
 
             Seq.concat [ numericDates; monthDayDates; monthNameDates ]
             |> Seq.map (fun dt -> dt.Date)
@@ -453,7 +477,6 @@ type CouponOcrEngine(azureTextOcr: IBotOcr, logger: ILogger<CouponOcrEngine>, ti
 
     let parseFromText (nowUtc: DateTime) (ocrText: string) =
         let amounts = CouponOcrParsing.findEuroAmounts ocrText
-        let dates = CouponOcrParsing.findDates nowUtc ocrText
 
         let couponValue, minCheck =
             match CouponOcrParsing.tryParseDiscountAndThreshold ocrText with
@@ -474,6 +497,7 @@ type CouponOcrEngine(azureTextOcr: IBotOcr, logger: ILogger<CouponOcrEngine>, ti
             | Some (a, b) ->
                 someDate a, someDate b
             | None ->
+                let dates = CouponOcrParsing.findDates nowUtc ocrText
                 if dates.Length >= 2 then
                     someDate dates[0], someDate dates[dates.Length - 1]
                 elif dates.Length = 1 then

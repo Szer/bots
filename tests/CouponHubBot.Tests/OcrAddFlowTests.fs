@@ -202,6 +202,34 @@ FROM coupon_ocr WHERE photo_file_id = @photo;
         }
 
     [<Fact>]
+    let ``Confirming a wallet coupon saves the printed January expiry and preceding December start`` () = task {
+        do! fixture.ClearFakeCalls()
+        do! fixture.TruncateCoupons()
+        do! fixture.ResetAzureOcr()
+        let user = Tg.user(id = 685L, username = "wallet_dates")
+        do! fixture.SetChatMemberStatus(user.Id, "member")
+        let fileName = "10_50_01-19_01-28_2706613152454.jpg"
+        let fileId = "wallet-new-year"
+        let response =
+            (readAzureCacheJson fileName)
+                .Replace("Expires 28 Jan 2026", "Expires 01 Jan 2027")
+                .Replace("Valid 19 Jan - 28 Jan", "Valid 16 Dec - 1 Jan")
+        do! fixture.SetTelegramFile(fileId, readImageBytes fileName)
+        do! fixture.SetAzureOcrResponse(200, response)
+
+        use! photo = fixture.SendUpdate(Tg.dmPhotoWithCaption("", user, fileId = fileId))
+        Assert.Equal(HttpStatusCode.OK, photo.StatusCode)
+        let! calls = fixture.GetFakeCalls("sendMessage")
+        Assert.True(findCallWithText calls user.Id "1 января, пятница")
+        use! confirm = fixture.SendUpdate(Tg.dmCallback("addflow:ocr:yes", user))
+        Assert.Equal(HttpStatusCode.OK, confirm.StatusCode)
+        let! dates = fixture.QuerySingle<bool>(
+            """SELECT valid_from = DATE '2026-12-16' AND expires_at = DATE '2027-01-01'
+               FROM coupon WHERE photo_file_id = @photo""", {| photo = fileId |})
+        Assert.True(dates)
+    }
+
+    [<Fact>]
     let ``OCR add: duplicate barcode (non-expired) is rejected (different photo ids)`` () =
         task {
             do! fixture.ClearFakeCalls()

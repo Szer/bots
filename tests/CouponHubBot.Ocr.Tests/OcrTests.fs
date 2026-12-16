@@ -533,6 +533,31 @@ type OcrTests(output: ITestOutputHelper) =
     }
 
     [<Theory>]
+    [<InlineData("2026-12-16", "Expires 01 Jan 2027\nValid 16 Dec - 1 Jan", "2026-12-16", "2027-01-01")>]
+    [<InlineData("2026-12-16", "Valid 16 Dec - 1 Jan", "2026-12-16", "2027-01-01")>]
+    [<InlineData("2027-01-02", "Valid 16 Dec – 1 Jan", "2026-12-16", "2027-01-01")>]
+    [<InlineData("2026-12-16", "Expires 01 Jan 2026\nValid 16 Dec - 1 Jan", "2025-12-16", "2026-01-01")>]
+    [<InlineData("2026-12-16", "Expires 08 Jan 2027\nValid 2 Jan - 8 Jan", "2027-01-02", "2027-01-08")>]
+    [<InlineData("2026-12-16", "Expires 08 Jan 2027\nValid 2 Jan - 9 Jan", "2026-01-02", "2026-01-09")>]
+    [<InlineData("2026-12-16", "Valid 16 Dec 2025 – 1 Jan 2026", "2025-12-16", "2026-01-01")>]
+    [<InlineData("2026-12-16", "Valid 16 Dec – 1 Jan 2026", "2025-12-16", "2026-01-01")>]
+    [<InlineData("2026-12-16", "Expires 01 January 2027", null, "2027-01-01")>]
+    member _.``Wallet validity respects printed years across New Year``(today: string, text: string, startDate: string, endDate: string) = task {
+        let ocr =
+            { new IBotOcr with
+                member _.AnalyzeImageBytes _ = task { return OcrResult.Completed { RawJson = "{}"; Text = text } } }
+        let time = BotInfra.Time.FixedTimeProvider(DateTimeOffset(Parsing.parseDate today, TimeSpan.Zero))
+        let engine = CouponOcrEngine(ocr, Microsoft.Extensions.Logging.Abstractions.NullLogger<CouponOcrEngine>.Instance, time)
+        use image = new Image<L8>(1, 1, L8(255uy))
+        use stream = new MemoryStream()
+        image.SaveAsPng(stream)
+        let! result = engine.Recognize(ReadOnlyMemory<byte>(stream.ToArray()))
+        let expectedStart = if isNull startDate then Nullable() else Nullable(Parsing.parseDate startDate)
+        Assert.Equal(expectedStart, result.validFrom)
+        Assert.Equal(Nullable(Parsing.parseDate endDate), result.validTo)
+    }
+
+    [<Theory>]
     [<InlineData("Coupon valid from 24/09/26 to 03/10", "2026-09-24", "2026-10-03")>]
     [<InlineData("upon valid from 07/09/26 to 13/09/2", "2026-09-07", "2026-09-13")>]
     [<InlineData("upon valid from 07/09/26 to 13/09/", "2026-09-07", "2026-09-13")>]
