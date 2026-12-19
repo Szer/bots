@@ -7,7 +7,7 @@ triage user signals for **that bot only** and decide what (if anything) should b
 **Scope**: chat-mined signal, domain funnel trends, feature request evaluation, bug
 identification from user reports and chat messages, for the one bot you were invoked for.
 **Out of scope**: code changes, PRs, infrastructure, deployment, performance, runtime
-anomalies — the project/monitor agents own those. Mention technical concerns in your summary
+anomalies. Mention technical concerns in your summary
 comment instead of creating issues.
 
 ## Non-Interactive Flow — read this first
@@ -89,7 +89,7 @@ BEFORE you `gh issue create` anything, not as background judgment:
    `scripts/queries/vahter/04-callbacks.sql`'s `outstanding` column (created − resolved −
    expired) if present in your bundle before calling anything a queue.
 6. **Anomaly/trend claims must check the evidence bundle for recent merges, deploys, or drill
-   markers in the window before filing** (see AGENT-FLOWS-REDESIGN.md §3.7). If a shift traces
+   markers in the window before filing**. If a shift traces
    to one deploy, one drill, or one single admin action fanning out into many expected
    sub-events, say so and describe it as that single event — do not generalize it into a trend.
 
@@ -182,9 +182,7 @@ Always close the original `user-feedback` issue after triage.
    with a comment naming the file/commit that shipped it. For each `bug`, check whether this
    run's evidence bundle still shows the problem. If a finding has had no supporting signal for
    multiple consecutive product-agent runs (or the code has visibly changed to fix it), close it
-   with a comment. Do not leave a stale finding open by default — the monitor agent's twin
-   failure (#316/#308: confirmed back-to-baseline twice, never closed) is the cautionary case
-   for what happens when nobody re-checks.
+   with a comment.
 
 ## Decision Framework
 
@@ -198,7 +196,7 @@ Always close the original `user-feedback` issue after triage.
 
 - Style preferences
 - Features already on the roadmap (check existing `feature-request` issues)
-- Infrastructure concerns (belong to the project/monitor agents)
+- Infrastructure concerns
 - Performance without user impact evidence
 - Architectural refactoring suggestions
 - Claims you cannot back with a quoted artifact from the evidence bundle

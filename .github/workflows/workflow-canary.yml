@@ -55,7 +55,6 @@ jobs:
         DECISIONS="$RUNNER_TEMP/decisions.tsv"
         : > "$DECISIONS"
         declare -a ROWS=()
-        AGENT_BAD=0
         echo "=== workflow canary classification $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
         printf '%-28s | %-24s | %-8s | %-11s | %-14s | %-20s | %-7s | %s\n' \
           'workflow' 'display' 'state' 'run_id' 'conclusion' 'created_at' 'attempt' 'threshold'
@@ -131,27 +130,13 @@ jobs:
           else
             SUMMARY="${display}: healthy"
           fi
-          if [ "$STATE" = "failed" ] || [ "$STATE" = "stalled" ]; then
-            case "$file" in
-              monitor.yml|project.yml|product.yml) AGENT_BAD=$((AGENT_BAD + 1)) ;;
-            esac
-          fi
           ROWS+=("$file|$display|$STATE|$RUN_ID|$CONCLUSION|$CREATED_AT|$URL|$SCHED_CREATED|$thr_human|$SUMMARY")
           printf '%-28s | %-24s | %-8s | %-11s | %-14s | %-20s | %-7s | %s\n' \
             "$file" "$display" "$STATE" "$RUN_ID" "$CONCLUSION" "$CREATED_AT" "${ATTEMPT:-}" "$thr_human"
         done <<'EOF'
-        monitor.yml|Monitor|19800|5h30m
-        project.yml|Weekly Project Assessment|612000|7d2h
         product.yml|Product Analysis|352800|98h
         vahter-mirror-reconcile.yml|Vahter: Mirror Reconcile|93600|26h
         EOF
-        # Severity: critical only when >=2 of monitor/project/product are bad.
-        if [ "$AGENT_BAD" -ge 2 ]; then
-          CRITICAL="true"
-        else
-          CRITICAL="false"
-        fi
-        echo "agent_bad=${AGENT_BAD} critical=${CRITICAL}"
         : > "$DECISIONS"
         for row in "${ROWS[@]}"; do
           IFS='|' read -ra F <<< "$row"
@@ -163,11 +148,6 @@ jobs:
           else
             ACTION="trigger"
             SEVERITY="warning"
-            if [ "$CRITICAL" = "true" ]; then
-              case "$file" in
-                monitor.yml|project.yml|product.yml) SEVERITY="critical" ;;
-              esac
-            fi
           fi
           echo "$file|$display|$STATE|$ACTION|$SEVERITY|$RUN_ID|$CONCLUSION|$CREATED_AT|$URL|$thr_human|$SUMMARY" >> "$DECISIONS"
         done

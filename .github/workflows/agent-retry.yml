@@ -6,8 +6,6 @@ name: Agent Retry
 on:
   workflow_run:
     workflows:
-      - Monitor
-      - Weekly Project Assessment
       - Product Analysis
     types: [completed]
 
