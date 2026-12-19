@@ -39,38 +39,7 @@ src/CouponHubBot/
 - **Orchestration**: ArgoCD with image-reloader (polls GHCR every ~5 min)
 - **Observability**: Serilog → Loki, OpenTelemetry → Prometheus
 
-## Copilot Custom Agents
+## Agent workflows
 
-Three AI agents automate different aspects of the project lifecycle:
-
-| Agent | Role | Trigger | Tools |
-|-------|------|---------|-------|
-| **project** (project manager) | Backlog management, codebase quality analysis | Daily schedule (`project.yml`) | Read-only: search, execute (command allowlist), GitHub CLI |
-| **product** (product manager) | User feedback triage, feature prioritization | Daily schedule (`product.yml`) + `user-feedback` label (`feedback-triage.yml`) | Read-only: search, execute (command allowlist), GitHub CLI, Prometheus, Loki |
-| **sre** | Production incident response, deploy failure debugging | `deploy-failure` label (`deploy.yml`) | Read-only: ArgoCD, Loki, Prometheus, GitHub CLI |
-
-### Product Agent Data Flow
-
-```
-User Signals:
-  /feedback command ──→ user_feedback table ──→ GitHub issue (user-feedback label)
-  Community chat ──────→ chat_message table ──→ Daily analysis report
-  Bot interactions ────→ Prometheus counters ─→ Daily analysis report
-
-Product Agent Processing:
-  1. Reads PRODUCT-VISION.md (human-curated authority)
-  2. Analyzes signals: feedback, chat themes, usage metrics
-  3. Decision: discard (close) or create refined issue (bug/feature-request)
-
-Output:
-  Refined issues with clear problem statements, evidence, and priority labels
-  → Picked up by coding agent or project manager
-```
-
-### Agent Isolation
-
-The coding agent is guardrailed from raw user signals — it only sees refined tickets (`bug`, `feature-request`). Labels `user-feedback`, `product`, `project`, and `deploy-failure` are reserved for their respective agents.
-
-Non-coding agents (project, product, SRE) are restricted by two layers of defense:
-1. **`--allowedTools` sandboxing** in Claude Code Action — non-coding agents are restricted to `Read`, `Grep`, `Glob`, and specific `Bash` prefixes (`gh issue`, `gh api`, `curl`, read-only commands). The `Write` and `Edit` tools are excluded, and `gh pr` commands are blocked at the tool level.
-2. **Command allowlist** in agent prompt files (`.github/prompts/*.md`) — defense-in-depth listing of permitted commands, with explicit FORBIDDEN sections
+Product analyzes feedback and community messages twice a week. SRE investigates failed deployments and manual incident reports.
+See [Agent workflows](AGENT-WORKFLOWS.md) for entry points and evidence checks.

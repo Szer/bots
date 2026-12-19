@@ -1,12 +1,7 @@
 #!/usr/bin/env bash
 # report-degraded.sh <evidence-json-file>
 #
-# Called from the workflow's guard step when a gatherer's manifest shows a
-# non-"ok" source. Bumps (or creates) a single `evidence-pipeline-degraded`
-# issue recording which bot/source is unreachable, INSTEAD of ever invoking
-# an agent on a degraded evidence bundle — an LLM must never be handed a
-# bundle of zeros and asked whether things look fine
-# (AGENT-FLOWS-REDESIGN.md §3.2, §8).
+# Record unavailable evidence sources before skipping analysis for the affected bot.
 #
 # Required env vars:
 #   GITHUB_REPOSITORY    e.g. Szer/bots

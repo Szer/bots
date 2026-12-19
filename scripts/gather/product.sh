@@ -21,13 +21,7 @@
 #
 # Output: the manifest JSON line FIRST, then a structured markdown report.
 #
-# Failure behavior: postgres and prometheus are required sources, each
-# probed non-fatally up front via probe() so the manifest can always be
-# emitted; loki is optional (same as the Phase-0 gather-product-data.sh) and
-# only degrades one report cell with a loud WARNING rather than failing the
-# run. If postgres or prometheus is unreachable, the manifest is printed and
-# the script exits non-zero — "source unreachable" must never render as
-# "everything is fine" (AGENT-FLOWS-REDESIGN.md §1.3).
+# PostgreSQL and Prometheus are required. Loki failures degrade one report cell.
 
 set -euo pipefail
 

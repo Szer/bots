@@ -1,27 +1,4 @@
-# Bot registry — single source of truth for the agentic workflows
-# (product.yml, project.yml, and the future monitor/sre wiring).
-#
-# Every gatherer, workflow and prompt reads this file. Adding a fourth bot is
-# one entry here, not a workflow edit. See .github/AGENT-FLOWS-REDESIGN.md
-# §3.1 for the design rationale.
-#
-# Field notes / deviations from the design doc's draft (§3.1):
-#   - vahter.db_name is `vahter_db_v2`, not `vahter_bot` as drafted in the
-#     redesign doc — verified against AGENTS.md ("VahterBanBot DB:
-#     vahter_db_v2") and .github/workflows/vahter-deploy.yml's
-#     `db-name: vahter_db_v2` input to _bot-deploy.yml.
-#   - No `db_secret_prefix` field: the fleet does not use per-bot DB secrets.
-#     _bot-deploy.yml, vahter/coupon/alita-deploy.yml and both existing
-#     gatherers all connect using ONE shared set of secrets
-#     (DB_PROD_HOST / DB_PROD_USERNAME / DB_PROD_PASSWORD) and vary only the
-#     database name (this file's `db_name`) — there is no DB_VAHTER_HOST /
-#     DB_COUPON_HOST / DB_ALITA_HOST. Scripts build the DSN from the shared
-#     secrets + `db_name`.
-#   - Added `community_hashes`: per-bot list of known community-member
-#     identity hashes with elevated-trust context, moved out of
-#     .github/prompts/product.md (was hardcoded there for coupon only) so the
-#     prompt is bot-agnostic. Empty for bots with no known members yet.
-
+# Product selects bots by role. SRE uses the traffic class to interpret quiet periods.
 bots:
   vahter:
     display_name: VahterBanBot
@@ -32,9 +9,9 @@ bots:
     source_dir: src/VahterBanBot/
     migrations_dir: src/vahter-bot/migrations/
     db_name: vahter_db_v2
-    product_vision: null # no vision doc yet — see redesign doc §5 open decision 2
-    roles: [monitor, product, sre]
-    traffic_class: high # drives baseline windows + alert sensitivity
+    product_vision: null
+    roles: [product, sre]
+    traffic_class: high
     query_set: vahter # -> scripts/queries/vahter/*.sql
     community_hashes: []
     notes: |
@@ -51,7 +28,7 @@ bots:
     migrations_dir: src/coupon-hub-bot/migrations/
     db_name: coupon_hub_bot
     product_vision: src/CouponHubBot/docs/PRODUCT-VISION.md
-    roles: [monitor, product, sre]
+    roles: [product, sre]
     traffic_class: low
     query_set: coupon
     community_hashes:
@@ -77,7 +54,7 @@ bots:
     migrations_dir: src/alita-bot/migrations/
     db_name: alita_bot
     product_vision: null
-    roles: [monitor, sre] # product skipped: insufficient signal (13 messages ever)
+    roles: [sre] # product skipped: insufficient signal (13 messages ever)
     traffic_class: dormant # liveness-based detection, never volume-based
     query_set: alita
     community_hashes: []

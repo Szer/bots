@@ -1,6 +1,3 @@
--- llm_usage cost + call count per day, grouped by kind, last 28 days. Not
--- consumed by product.sh (alita has no `product` role); kept here for the
--- future monitor role (Phase 2).
 SELECT
     date_trunc('day', called_at)::date AS day,
     kind,

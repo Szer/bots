@@ -1,41 +1,6 @@
 name: Product Analysis
 
-# Loops over every bot whose `roles` (.github/bots.yml) include `product` —
-# currently vahter and coupon; alita is deliberately excluded (13 messages
-# ever, see AGENT-FLOWS-REDESIGN.md §3.8). Gather/probe/guard/labeling are
-# fully bots.yml-driven via a bash loop (add a bot = one bots.yml entry).
-#
-# Three-job graph (see monitor.yml for the identical pattern, driven by the
-# same drop-sudo bug):
-#   gather   — VPN-bound (aks-vpn concurrency group, single-occupancy):
-#              product-data gathering + the per-bot guard. Uploads
-#              /tmp/evidence as a short-lived artifact (7-day retention — it
-#              contains user chat text) and emits `clean_bots`, a JSON array
-#              of bots that passed the guard (suitable for `fromJson`).
-#   agent    — one job PER BOT via `strategy.matrix: bot: fromJson(clean_bots)`,
-#              `fail-fast: false`, NOT in the aks-vpn group. Each matrix leg
-#              is its own runner, so each gets exactly ONE
-#              `openai/codex-action@v1` invocation: `safety-strategy:
-#              drop-sudo` is a one-way, once-per-runner operation, and a
-#              SECOND invocation on the same runner dies at
-#              `ensurePasswordlessSudo` — the same bug fixed in monitor.yml
-#              (before the split, only the first bot in the old single job
-#              ever got analysed). Creates + closes the per-bot orchestration
-#              issue around the agent invocation. Skipped entirely (guarded
-#              by `if:`) when `clean_bots` is `[]`, since GitHub errors on an
-#              empty matrix.
-#   finalize — `if: always()`; fails the run if the gather job reports any
-#              skipped bot OR if any `agent` matrix leg failed, but not
-#              merely because `agent` itself was skipped (empty matrix).
-#
-# The guard step evaluates EACH bot's manifest INDEPENDENTLY — one bot's
-# outage must never blind an unrelated healthy bot. A degraded bot is
-# skipped (its agent leg never runs, and the shared
-# evidence-pipeline-degraded issue records exactly which bot and which
-# source), while every other bot's agent still runs normally.
-#
-# Adding a THIRD product bot is now purely a `.github/bots.yml` entry with
-# `product` in its `roles` — no workflow edit needed.
+# Each bot with healthy evidence gets a separate runner for the Codex drop-sudo action.
 
 on:
   schedule:
@@ -214,9 +179,6 @@ jobs:
       if: always()
       run: sudo wg-quick down wg0 || true
 
-  # ─── agent — one job per bot that passed the guard, so each runner gets
-  # exactly ONE openai/codex-action@v1 invocation (see the header comment's
-  # "agent" bullet for the drop-sudo bug this fixes). ──────────────────────
 
   agent:
     needs: gather
@@ -317,13 +279,7 @@ jobs:
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-    # Guards against the same failure class as project.yml (run 30241204433,
-    # 2026-07-27): every step exits 0, the per-bot orchestration issue is
-    # created and auto-closed, but the agent never made its required
-    # summary `gh issue comment` call -- indistinguishable from a genuine
-    # clean day for this bot. See .github/AGENT-FLOWS-REDESIGN.md §1. This
-    # step only asserts PRESENCE of an agent-authored comment, never its
-    # content -- a legitimate clean-day summary must still pass.
+    # The agent must post a summary even when it finds no actionable feedback.
     - name: "Assert agent posted a summary"
       id: assert-agent-output
       if: always() && steps.create-issue.outputs.issue_number

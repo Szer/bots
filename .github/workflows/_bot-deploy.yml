@@ -349,14 +349,7 @@ jobs:
         echo "issue-number=${ISSUE_URL##*/}" >> "$GITHUB_OUTPUT"
 
   sre:
-    # Reusable-workflow call, not a plain job — this is the fix for the SRE
-    # agent never running (see .github/AGENT-FLOWS-REDESIGN.md §1.1/§3.5):
-    # sre.yml used to trigger on `issues: [labeled]`, but the deploy-failure
-    # issue above is created with secrets.GITHUB_TOKEN, and GitHub Actions
-    # does not trigger workflows from events authored by the default
-    # GITHUB_TOKEN (anti-recursion) — so that trigger fired zero times, ever.
-    # Calling the reusable workflow directly from this same failed run sidesteps
-    # the whole problem: no token games, no label propagation to depend on.
+    # Invoke SRE directly because issues created with GITHUB_TOKEN cannot trigger a workflow.
     needs: [deploy, verify-deploy, notify-failure]
     if: ${{ failure() && inputs.sre-enabled }}
     uses: ./.github/workflows/_sre-agent.yml

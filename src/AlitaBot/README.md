@@ -213,11 +213,8 @@ reach `ResponderService`/the LLM responder, same guarantee `/img` already had.
 Staging feedback: `/model` used to display the Azure AI Foundry *deployment id* directly
 (e.g. `alita-gpt-5-mini`) — "we don't have our own models". Deployment ids are wire-call
 plumbing, not model identity: `AZURE_FOUNDRY_ENDPOINT` (`szer-foundry.cognitiveservices.azure.com`)
-is a Foundry resource **shared with other bots in this repo** (CouponHubBot's project/product
-agents use the same endpoint — see `src/CouponHubBot/docs/PROJECT-AGENT.md`), so every
-AlitaBot deployment is named with an `alita-` prefix purely to avoid collisions in that shared
-account's flat deployment list — an operator namespacing convention, not something Azure
-requires or something a user should ever see.
+is shared with Product and SRE. AlitaBot uses the `alita-` prefix to distinguish
+its deployments in this account.
 
 `LLM_MODELS` (bot_setting, `JSON_BLOB`) is the model catalog `/model` reads and writes:
 

@@ -22,7 +22,7 @@
 # built using the fail-loud retry_curl() — a source that answered the
 # preflight probe but then fails mid-report is still a hard error, same as
 # the Phase-0 gather-metrics.sh behavior. "Source unreachable" must never
-# render as "everything is fine" — see AGENT-FLOWS-REDESIGN.md §1.3.
+# render as "everything is fine".
 
 set -euo pipefail
 
@@ -142,8 +142,7 @@ TOTAL_REQUESTS=$(echo "$TOTAL_REQUESTS_JSON" | jq -r '[.data.result[].value[1] |
 
 # NOTE: 5xx counted here for completeness only — it is NOT a health signal.
 # The /bot webhook always returns HTTP 200 to Telegram regardless of internal
-# exceptions, so this is structurally always 0 (AGENT-FLOWS-REDESIGN.md §1.4,
-# §9). Do not use it as a health gate in project.md/product.md.
+# exceptions, so the HTTP error rate alone cannot establish bot health.
 TOTAL_5XX_JSON=$(prom_query "sum(increase(http_server_request_duration_seconds_count{http_response_status_code=~\"5..\",job=\"${CONTAINER}\"}[24h]))")
 TOTAL_5XX=$(echo "$TOTAL_5XX_JSON" | jq -r '[.data.result[].value[1] | tonumber | floor] | add // 0' 2>/dev/null || echo "N/A")
 
@@ -166,7 +165,7 @@ ERROR_LOGS_RESPONSE=$(loki_query "${LOKI_URL}/loki/api/v1/query_range" \
     --data-urlencode "limit=200")
 
 # Grouped by SourceContext + message prefix (query_loki_patterns 404s on
-# this Loki — see AGENT-FLOWS-REDESIGN.md §1.8/§6.1, built by hand here).
+# this Loki deployment).
 # Emits per-group SourceContext, count, AND one verbatim raw sample line —
 # counts-only output left rules 1 (new failure mode) and 2 (error-group
 # z-score) unevaluable during the 2026-07-26 drill: the new

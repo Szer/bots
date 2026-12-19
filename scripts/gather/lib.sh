@@ -49,13 +49,7 @@ retry_curl() {
     exit 1
 }
 
-# probe NAME cmd [args...]
-# Runs `cmd args...` once as a connectivity check. NEVER aborts the script —
-# echoes "ok" (and returns 0) on success, or "unreachable: <first line of
-# stderr>" (and returns 1) on failure. Callers use this to build the
-# {"sources":...} manifest for ALL sources before deciding whether any
-# required one is down; "source unreachable" must never be swallowed into
-# looking like "everything is fine" (see AGENT-FLOWS-REDESIGN.md §1.3/§3.2).
+# Connectivity probes record failures in the evidence manifest.
 probe() {
     local name="$1"
     shift
@@ -92,64 +86,6 @@ probe_postgres() {
     done
 }
 
-# probe_optional NAME cmd [args...]
-# Same mechanics as probe() (never aborts, echoes a single-line status), but
-# for a source that is OPTIONAL evidence — enrichment, not core evidence. A
-# failure here must never skip the bot the way a REQUIRED probe() failure
-# does. The `degraded(optional): ...` prefix (vs. probe()'s `unreachable:
-# ...`) is the load-bearing, data-driven distinction: a guard's "is this bot
-# clean?" check can `select(.value != "ok" and (.value | startswith
-# ("degraded(optional):") | not))` to skip on any REQUIRED failure while
-# deliberately ignoring any OPTIONAL one, regardless of which source key it
-# is — see monitor.yml's guard step and monitor.md. Currently used for the
-# ArgoCD deploy-*history* fetch only (fixed 2026-07-27 after run 30233211533
-# made this source's failure wrongly fail-loud and skip every bot).
-probe_optional() {
-    local name="$1"
-    shift
-    local err status
-    if err=$("$@" 2>&1 >/dev/null); then
-        echo "ok"
-        return 0
-    else
-        status=$?
-    fi
-    log "PROBE DEGRADED (optional) [${name}] (exit ${status}): ${err}"
-    echo "degraded(optional): $(printf '%s' "$err" | head -1 | cut -c1-200)"
-    return 1
-}
-
-# probe_optional_body NAME OUTFILE cmd [args...]
-# Same status/log semantics as probe_optional() (never aborts, "ok" or
-# "degraded(optional): ..." on stdout), but ALSO writes the command's stdout
-# to OUTFILE so a caller that needs the response body (not just a
-# connectivity check) doesn't have to issue the same request a second time.
-# A second, unguarded request under a caller's `set -e`/`pipefail` can abort
-# the ENTIRE surrounding loop if it transiently fails even though this first
-# (probing) request just succeeded — that would silently starve every bot
-# processed *after* the one that hit the transient failure of its
-# change_context_manifest.json, which is exactly the
-# "emitted no valid manifest" fallback text in monitor.yml's guard step (the
-# double-fetch in the ArgoCD deploy-history change_context step, fixed
-# 2026-07-27 after PR #293 introduced probe_optional() but kept a separate,
-# unguarded curl for the real fetch). OUTFILE is truncated to empty on
-# failure so a stale/partial body is never mistaken for real data.
-probe_optional_body() {
-    local name="$1" outfile="$2"
-    shift 2
-    local err status
-    if err=$("$@" 2>&1 >"$outfile"); then
-        echo "ok"
-        return 0
-    else
-        status=$?
-    fi
-    log "PROBE DEGRADED (optional) [${name}] (exit ${status}): ${err}"
-    : > "$outfile"
-    echo "degraded(optional): $(printf '%s' "$err" | head -1 | cut -c1-200)"
-    return 1
-}
-
 # emit_manifest BOT name1=status1 [name2=status2 ...]
 # Prints one JSON line: {"bot":"...","generated_at":"...","sources":{...}}.
 # Built with jq (not string concatenation) so status text containing quotes
@@ -170,19 +106,11 @@ emit_manifest() {
         src_filter="(${src_filter} + {(\$k${i}): \$v${i}})"
         i=$((i + 1))
     done
-    # -c is load-bearing: the manifest MUST be a single line, because every
-    # consumer reads it with `head -n1`. Without -c, jq pretty-prints and
-    # consumers get a bare "{" — see the 2026-07-27 incident where this made
-    # monitor.yml's guard exit 2 and, worse, made product.yml's guard read a
-    # degraded bot as CLEAN (its jq error was swallowed by `|| true`).
+    # Each consumer reads the manifest from the first line.
     jq -cn "${jq_args[@]}" "{bot: \$bot, generated_at: \$now, sources: (${src_filter})}"
 }
 
-# manifest_has_bad_source MANIFEST_JSON
-# Returns 0 (true) if any REQUIRED source in the manifest is not "ok". A
-# source whose status starts with `degraded(optional):` (see probe_optional()
-# above) is deliberately ignored here — it is enrichment evidence, and its
-# failure must degrade, not skip, the bot.
+# Only required source failures block analysis.
 manifest_has_bad_source() {
     local bad
     bad=$(echo "$1" | jq -r '.sources | to_entries[] | select(.value != "ok") | select((.value | startswith("degraded(optional):")) | not) | .key')
