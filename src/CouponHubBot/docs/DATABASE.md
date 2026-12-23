@@ -21,10 +21,6 @@ Wizard state for `/add` flow:
 
 Tracks `added`, `taken`, `returned`, `reported`, `used`, `voided` and reversals. Repeating a confirmation leaves the event history unchanged.
 
-### coupon_action_message table
-
-Stores the latest private photo and `/my` message IDs per coupon and user. Marking a coupon used consumes these IDs in the same transaction so either bot replica can update both messages.
-
 ### coupon_ocr table
 
 Stores the latest raw Azure OCR JSON response per Telegram `photo_file_id`, immediately after recognition and before parsing. Rows survive wizard cleanup and coupon changes.

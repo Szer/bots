@@ -20,14 +20,9 @@ type UseCouponAs =
     | Holder
     | Owner
 
-[<CLIMutable>]
-type CouponActionMessage =
-    { is_photo: bool
-      message_id: int64 }
-
 [<RequireQualifiedAccess>]
 type MarkUsedResult =
-    | Marked of CouponActionMessage array
+    | Marked
     | AlreadyUsed
     | NotAllowed
 
@@ -851,27 +846,6 @@ RETURNING *;
                 return Taken coupon
         }
 
-    member _.RememberCouponMessage(couponIds: int array, userId: int64, message: CouponActionMessage) =
-        task {
-            if couponIds.Length > 0 then
-                use! conn = openConn()
-                let sql =
-                    """
-INSERT INTO coupon_action_message (coupon_id, user_id, is_photo, message_id)
-SELECT id, @user_id, @is_photo, @message_id
-FROM coupon
-WHERE id = ANY(@ids)
-  AND ((status = 'taken' AND taken_by = @user_id)
-    OR (status = 'reported' AND owner_id = @user_id AND NOT @is_photo))
-ORDER BY id
-ON CONFLICT (coupon_id, user_id, is_photo) DO UPDATE
-SET message_id = EXCLUDED.message_id
-WHERE coupon_action_message.message_id < EXCLUDED.message_id;
-"""
-                do! conn.ExecuteAsync(sql, {| ids = couponIds; user_id = userId
-                                              is_photo = message.is_photo; message_id = message.message_id |}) |> taskIgnore
-        }
-
     member _.MarkUsed(couponId: int, userId: int64, actor: UseCouponAs) =
         task {
             use! conn = openConn()
@@ -902,11 +876,8 @@ FOR UPDATE;
             | Some _ ->
                 do! conn.ExecuteAsync("UPDATE coupon SET status = 'used' WHERE id = @coupon_id", args, tx) |> taskIgnore
                 do! insertEvent conn tx couponId userId "used" None
-                let! messages = conn.QueryAsync<CouponActionMessage>(
-                    """DELETE FROM coupon_action_message WHERE coupon_id = @coupon_id AND user_id = @user_id
-                       RETURNING is_photo, message_id""", args, tx)
                 do! tx.CommitAsync()
-                return MarkUsedResult.Marked (Seq.toArray messages)
+                return MarkUsedResult.Marked
         }
 
     member _.ReturnToAvailable(couponId, userId) =

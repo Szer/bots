@@ -12,6 +12,20 @@ open FakeCallHelpers
 
 type CouponTests(fixture: DefaultCouponHubTestContainers) =
 
+    let assertCallbackTarget (tap: Funogram.Telegram.Types.Update) (call: FakeCall) =
+        match tap.CallbackQuery.Value.Message with
+        | Some (Funogram.Telegram.Types.MaybeInaccessibleMessage.Message message) ->
+            use doc = JsonDocument.Parse(call.Body)
+            Assert.Equal(message.Chat.Id, doc.RootElement.GetProperty("chat_id").GetInt64())
+            Assert.Equal(message.MessageId, doc.RootElement.GetProperty("message_id").GetInt64())
+        | _ -> Assert.Fail("Expected a callback with a message")
+
+    let assertNoCalls methodName =
+        task {
+            let! calls = fixture.GetFakeCalls(methodName)
+            Assert.Empty(calls)
+        }
+
     let getLatestCouponId () =
         task {
             use conn = new NpgsqlConnection(fixture.DbConnectionString)
@@ -638,7 +652,7 @@ VALUES (99901, 'constraint-test-photo-2', 10, 50, '2026-06-01', 'BARCODE-CONSTRA
         }
 
     [<Fact>]
-    let ``Used by taker marks coupon and sends notification`` () =
+    let ``Used command confirms repeat use without editing any messages`` () =
         task {
             do! fixture.ClearFakeCalls()
             let owner = Tg.user(id = 220L, username = "used_owner", firstName = "Owner")
@@ -649,14 +663,20 @@ VALUES (99901, 'constraint-test-photo-2', 10, 50, '2026-06-01', 'BARCODE-CONSTRA
             let! _ = fixture.SendUpdate(Tg.dmPhotoWithCaption("/add 10 50 2026-01-25", owner))
             let! couponId = getLatestCouponId ()
             let! _ = fixture.SendUpdate(Tg.dmMessage($"/take {couponId}", taker))
+            let! _ = fixture.SendUpdate(Tg.dmMessage("/my", taker))
 
             do! fixture.ClearFakeCalls()
             let! resp = fixture.SendUpdate(Tg.dmMessage($"/used {couponId}", taker))
             Assert.Equal(HttpStatusCode.OK, resp.StatusCode)
+            let! _ = fixture.SendUpdate(Tg.dmMessage($"/used {couponId}", taker))
 
             let! calls = fixture.GetFakeCalls("sendMessage")
-            Assert.True(findCallWithText calls 221L "отмечен",
-                $"Expected DM with 'отмечен'. Got %d{calls.Length} calls")
+            Assert.Equal(2, calls.Length)
+            Assert.True(findCallWithText calls taker.Id $"Купон ID:{couponId} отмечен как использованный")
+            Assert.True(findCallWithText calls taker.Id $"Купон ID:{couponId} уже отмечен как использованный")
+            do! assertNoCalls "deleteMessage"
+            do! assertNoCalls "editMessageText"
+            do! assertNoCalls "editMessageReplyMarkup"
         }
 
     [<Fact>]
@@ -1570,7 +1590,7 @@ VALUES (@owner_id, @photo_file_id, @value, @min_check, @expires_at::date, 'avail
         }
 
     [<Fact>]
-    let ``Using a coupon from its photo refreshes my and keeps other coupon actions`` () =
+    let ``Used in my refreshes only the clicked list and keeps other coupon actions`` () =
         task {
             do! fixture.ClearFakeCalls()
             let owner = Tg.user(id = 235L, username = "my_used_o", firstName = "O")
@@ -1581,35 +1601,31 @@ VALUES (@owner_id, @photo_file_id, @value, @min_check, @expires_at::date, 'avail
             let! _ = fixture.SendUpdate(Tg.dmPhotoWithCaption("/add 10 50 2026-01-25", owner))
             let! couponId = getLatestCouponId ()
             let! _ = fixture.SendUpdate(Tg.dmMessage($"/take {couponId}", taker))
-            let! _ = fixture.SendUpdate(Tg.dmMessage("/my", taker))
             let! _ = fixture.SendUpdate(Tg.dmPhotoWithCaption("/add 20 50 2026-01-25", owner))
             let! otherId = getLatestCouponId ()
             let! _ = fixture.SendUpdate(Tg.dmMessage($"/take {otherId}", taker))
+            let! _ = fixture.SendUpdate(Tg.dmMessage("/my", taker))
 
             do! fixture.ClearFakeCalls()
-            let! _ = fixture.SendUpdate(Tg.dmCallback($"used:{couponId}:del", taker))
+            let tap = Tg.dmCallback($"used:{couponId}", taker)
+            let! _ = fixture.SendUpdate(tap)
             let! calls = fixture.GetFakeCalls("sendMessage")
             Assert.True(findCallWithText calls taker.Id $"Купон ID:{couponId} отмечен как использованный")
             let! edits = fixture.GetFakeCalls("editMessageText")
             let edit = Assert.Single(edits)
+            assertCallbackTarget tap edit
             use doc = JsonDocument.Parse(edit.Body)
             let root = doc.RootElement
-            Assert.Equal(taker.Id, root.GetProperty("chat_id").GetInt64())
             Assert.DoesNotContain($"ID:{couponId}", root.GetProperty("text").GetString())
             let rows = root.GetProperty("reply_markup").GetProperty("inline_keyboard")
             let actions =
                 [| for row in rows.EnumerateArray() do
                        for button in row.EnumerateArray() -> button.GetProperty("callback_data").GetString() |]
             Assert.Equal<string>([| $"return:{otherId}"; $"used:{otherId}"; "report"; "myAdded" |], actions)
-            let! photos = fixture.GetFakeCalls("sendPhoto")
-            Assert.Empty(photos)
-
-            do! fixture.ClearFakeCalls()
-            let! _ = fixture.SendUpdate(Tg.dmMessage($"/used {otherId}", taker))
-            let! finalEdits = fixture.GetFakeCalls("editMessageText")
-            use finalEdit = JsonDocument.Parse(Assert.Single(finalEdits).Body)
-            Assert.Equal(root.GetProperty("message_id").GetInt64(), finalEdit.RootElement.GetProperty("message_id").GetInt64())
-            Assert.True(findCallWithText finalEdits taker.Id "Мои купоны:\n—")
+            do! assertNoCalls "sendPhoto"
+            do! assertNoCalls "sendMediaGroup"
+            do! assertNoCalls "deleteMessage"
+            do! assertNoCalls "editMessageReplyMarkup"
         }
 
     [<Fact>]
@@ -1660,7 +1676,7 @@ VALUES (@owner_id, @photo_file_id, @value, @min_check, @expires_at::date, 'avail
         }
 
     [<Fact>]
-    let ``Repeated used from my and the take photo records one use and cleans up both messages`` () =
+    let ``Repeated used records one use and cleans up each message only when tapped`` () =
         task {
             do! fixture.ClearFakeCalls()
             let owner = Tg.user(id = 273L, username = "stale_used_o", firstName = "O")
@@ -1677,25 +1693,31 @@ VALUES (@owner_id, @photo_file_id, @value, @min_check, @expires_at::date, 'avail
             Assert.True(findCallWithText firstCalls taker.Id $"Купон ID:{couponId} отмечен как использованный")
             let! firstEdits = fixture.GetFakeCalls("editMessageText")
             Assert.True(findCallWithText firstEdits taker.Id "Мои купоны:\n—")
-            let! cleared = fixture.GetFakeCalls("editMessageReplyMarkup")
-            use photo = JsonDocument.Parse(Assert.Single(cleared).Body)
-            Assert.Equal(taker.Id, photo.RootElement.GetProperty("chat_id").GetInt64())
-            Assert.False(fst (photo.RootElement.TryGetProperty("reply_markup")))
+            do! assertNoCalls "editMessageReplyMarkup"
+            do! assertNoCalls "deleteMessage"
 
             do! fixture.ClearFakeCalls()
-            let! _ = fixture.SendUpdate(Tg.dmCallback($"used:{couponId}", taker))
-            let! _ = fixture.SendUpdate(Tg.dmCallback($"used:{couponId}:del", taker))
-
-            let! msgCalls = fixture.GetFakeCalls("sendMessage")
-            Assert.Equal(2, msgCalls.Length)
-            for call in msgCalls do
-                Assert.True(findCallWithText [| call |] taker.Id $"Купон ID:{couponId} уже отмечен как использованный")
+            let listTap = Tg.dmCallback($"used:{couponId}", taker)
+            let! _ = fixture.SendUpdate(listTap)
+            let! listReplies = fixture.GetFakeCalls("sendMessage")
+            Assert.True(findCallWithText listReplies taker.Id $"Купон ID:{couponId} уже отмечен как использованный")
             let! edits = fixture.GetFakeCalls("editMessageText")
             let edit = Assert.Single(edits)
+            assertCallbackTarget listTap edit
             Assert.False(edit.Body.Contains($"used:{couponId}"))
             Assert.False(edit.Body.Contains($"return:{couponId}"))
+            do! assertNoCalls "deleteMessage"
+            do! assertNoCalls "editMessageReplyMarkup"
+
+            do! fixture.ClearFakeCalls()
+            let photoTap = Tg.dmCallback($"used:{couponId}:del", taker)
+            let! _ = fixture.SendUpdate(photoTap)
+            let! photoReplies = fixture.GetFakeCalls("sendMessage")
+            Assert.True(findCallWithText photoReplies taker.Id $"Купон ID:{couponId} уже отмечен как использованный")
             let! deletes = fixture.GetFakeCalls("deleteMessage")
-            Assert.Equal(1, deletes.Length)
+            assertCallbackTarget photoTap (Assert.Single(deletes))
+            do! assertNoCalls "editMessageText"
+            do! assertNoCalls "editMessageReplyMarkup"
             let! count = fixture.QuerySingle<int64>(
                 "SELECT count(*) FROM coupon_event WHERE coupon_id = @id AND event_type = 'used'", {| id = couponId |})
             Assert.Equal(1L, count)
@@ -1707,10 +1729,9 @@ VALUES (@owner_id, @photo_file_id, @value, @min_check, @expires_at::date, 'avail
             Assert.Equal(2, rejected.Length)
             for call in rejected do
                 Assert.True(findCallWithText [| call |] owner.Id "Не получилось")
-            let! delCalls = fixture.GetFakeCalls("deleteMessage")
-            Assert.Empty(delCalls)
-            let! rejectedEdits = fixture.GetFakeCalls("editMessageText")
-            Assert.Empty(rejectedEdits)
+            do! assertNoCalls "deleteMessage"
+            do! assertNoCalls "editMessageText"
+            do! assertNoCalls "editMessageReplyMarkup"
         }
 
     [<Fact>]
@@ -1735,12 +1756,13 @@ VALUES (@owner_id, @photo_file_id, @value, @min_check, @expires_at::date, 'avail
             Assert.True(findCallWithText calls taker.Id $"Купон ID:{couponId} отмечен как использованный")
             Assert.True(findCallWithText calls taker.Id $"Купон ID:{couponId} уже отмечен как использованный")
             let! deletes = fixture.GetFakeCalls("deleteMessage")
-            use deleted = JsonDocument.Parse(Assert.Single(deletes).Body)
-            let target = deleted.RootElement.GetProperty("message_id").GetInt64()
+            assertCallbackTarget tap (Assert.Single(deletes))
             let! clears = fixture.GetFakeCalls("editMessageReplyMarkup")
-            Assert.True(clears |> Array.exists (fun call ->
-                use doc = JsonDocument.Parse(call.Body)
-                doc.RootElement.GetProperty("message_id").GetInt64() = target))
+            let clear = Assert.Single(clears)
+            assertCallbackTarget tap clear
+            use doc = JsonDocument.Parse(clear.Body)
+            Assert.False(fst (doc.RootElement.TryGetProperty("reply_markup")))
+            do! assertNoCalls "editMessageText"
             let! count = fixture.QuerySingle<int64>(
                 "SELECT count(*) FROM coupon_event WHERE coupon_id = @id AND event_type = 'used'", {| id = couponId |})
             Assert.Equal(1L, count)
@@ -1809,15 +1831,19 @@ VALUES (@owner_id, @photo_file_id, @value, @min_check, @expires_at::date, 'avail
             let! _ = fixture.SendUpdate(Tg.dmPhotoWithCaption("/add 10 50 2026-01-25", owner))
             let! couponId = getLatestCouponIdForOwner owner.Id
             let! _ = fixture.SendUpdate(Tg.dmMessage($"/take {couponId}", taker))
+            let! _ = fixture.SendUpdate(Tg.dmMessage("/my", taker))
 
             do! fixture.ClearFakeCalls()
-            let! _ = fixture.SendUpdate(Tg.dmCallback($"used:{couponId}:del", taker))
+            let tap = Tg.dmCallback($"used:{couponId}:del", taker)
+            let! _ = fixture.SendUpdate(tap)
 
             let! msgCalls = fixture.GetFakeCalls("sendMessage")
             Assert.True(findCallWithText msgCalls 281L "отмечен",
                 "Expected 'отмечен' when pressing Использован on take-confirmation")
             let! delCalls = fixture.GetFakeCalls("deleteMessage")
-            Assert.True(delCalls.Length >= 1, "Expected deleteMessage after successful used from take-confirmation")
+            assertCallbackTarget tap (Assert.Single(delCalls))
+            do! assertNoCalls "editMessageText"
+            do! assertNoCalls "editMessageReplyMarkup"
         }
 
     [<Fact>]

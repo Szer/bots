@@ -66,6 +66,7 @@ let sendPhotoWithCaption (tg: ITelegramApi) (chatId: int64) (fileId: string) (ca
     tg.CallExn(Req.SendPhoto.Make(chatId, InputFile.FileId fileId,
                                   caption = caption,
                                   replyMarkup = Markup.InlineKeyboardMarkup kb))
+    |> taskIgnore
 
 /// Sends 2-10 photos (by file_id) as one media group.
 let sendMediaGroupPhotos (tg: ITelegramApi) (chatId: int64) (fileIds: string array) =

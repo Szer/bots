@@ -226,14 +226,6 @@ type CommandHandler(
                         (BotHelpers.couponsKeyboard shown)
         }
 
-    let rememberMessage userId couponIds isPhoto messageId =
-        task {
-            try
-                do! db.RememberCouponMessage(couponIds, userId, { is_photo = isPhoto; message_id = messageId })
-            with ex ->
-                logger.LogWarning(ex, "Could not record coupon buttons on message {MessageId}", messageId)
-        }
-
     let handleTake (taker: DbUser) (chatId: int64) (couponId: int) =
         task {
             match! db.TryTakeCoupon(couponId, taker.id) with
@@ -248,13 +240,9 @@ type CommandHandler(
             | Taken coupon ->
                 let d = BotHelpers.formatUiDate coupon.expires_at
                 let delivery =
-                    task {
-                        let! sent =
-                            BotHelpers.sendPhotoWithCaption tg chatId coupon.photo_file_id
-                                $"Купон ID:{couponId} теперь твой: {BotHelpers.formatCouponValue coupon.value coupon.min_check}, истекает {d}"
-                                (BotHelpers.singleTakenKeyboard coupon)
-                        do! rememberMessage taker.id [| couponId |] true sent.MessageId
-                    }
+                    BotHelpers.sendPhotoWithCaption tg chatId coupon.photo_file_id
+                        $"Купон ID:{couponId} теперь твой: {BotHelpers.formatCouponValue coupon.value coupon.min_check}, истекает {d}"
+                        (BotHelpers.singleTakenKeyboard coupon)
                 if coupon.owner_id = taker.id then do! delivery
                 else do! Task.WhenAll(delivery, viewAlerts.CheckAfterTake(taker)) |> taskIgnore
         }
@@ -402,56 +390,39 @@ type CommandHandler(
                 InlineKeyboardMarkup.Create(Array.concat [ takenRows; reportedRows; bottomRows ])
 
             let text = $"{todayStr}\n\n{takenSection}{reportedSection}{hint}"
-            let! messageId =
-                task {
-                    match editMessageId with
-                    | Some id ->
-                        do! BotHelpers.editMessageTextMarkup tg chatId id text kb
-                        return id
-                    | None ->
-                        let! sent = BotHelpers.sendMessageMarkup tg chatId text kb
-                        return sent.MessageId
-                }
-            let ids = [| for c in shown -> c.id
-                         for c in reported -> c.id |]
-            do! rememberMessage user.id ids false messageId
+            match editMessageId with
+            | Some id -> do! BotHelpers.editMessageTextMarkup tg chatId id text kb
+            | None -> do! BotHelpers.sendTextMarkup tg chatId text kb
         }
 
-    let cleanUsedMessage user chatId (source: CouponActionMessage option) (message: CouponActionMessage) =
+    let cleanUsedMessage user (chatId: int64) (messageId, isPhoto) =
         task {
-            let messageId = message.message_id
             try
-                let clearButtons () =
-                    tg.CallExn(Funogram.Telegram.Req.EditMessageReplyMarkup.Make(chatId = ChatId.Int chatId, messageId = messageId))
-                    |> taskIgnore
-                match message.is_photo, source with
-                | false, _ -> do! handleMy user chatId (Some messageId)
-                | true, Some pressed when pressed.message_id = messageId ->
+                if isPhoto then
                     match! tg.Call(Funogram.Telegram.Req.DeleteMessage.Make(chatId, messageId)) with
                     | Ok true -> ()
-                    | _ -> do! clearButtons ()
-                | true, _ -> do! clearButtons ()
+                    | _ ->
+                        do! tg.CallExn(Funogram.Telegram.Req.EditMessageReplyMarkup.Make(chatId = ChatId.Int chatId, messageId = messageId))
+                            |> taskIgnore
+                else
+                    do! handleMy user chatId (Some messageId)
             with
             | TelegramApiException e when e.Description.Contains("message is not modified") -> ()
             | ex -> logger.LogWarning(ex, "Could not clear coupon buttons on message {MessageId}", messageId)
         }
 
-    let handleUsed (user: DbUser) chatId couponId actor (source: CouponActionMessage option) =
+    let handleUsed (user: DbUser) chatId couponId actor source =
         task {
-            let confirm text tracked =
-                let cleanup =
-                    task {
-                        let messages = Array.append (Option.toArray source) tracked |> Array.distinctBy _.message_id
-                        for message in messages do
-                            do! cleanUsedMessage user chatId source message
-                    }
-                Task.WhenAll(sendText chatId text, cleanup) |> taskIgnore
+            let confirm text =
+                match source with
+                | None -> sendText chatId text
+                | Some message -> Task.WhenAll(sendText chatId text, cleanUsedMessage user chatId message) |> taskIgnore
 
             match! db.MarkUsed(couponId, user.id, actor) with
-            | MarkUsedResult.Marked messages ->
-                do! confirm $"Купон ID:{couponId} отмечен как использованный." messages
+            | MarkUsedResult.Marked ->
+                do! confirm $"Купон ID:{couponId} отмечен как использованный."
             | MarkUsedResult.AlreadyUsed ->
-                do! confirm $"Купон ID:{couponId} уже отмечен как использованный ✅" [||]
+                do! confirm $"Купон ID:{couponId} уже отмечен как использованный ✅"
             | MarkUsedResult.NotAllowed ->
                 let hint = if actor = UseCouponAs.Holder then " Убедись что он взят тобой." else ""
                 do! sendText chatId $"Не получилось отметить купон ID:{couponId}.{hint}"

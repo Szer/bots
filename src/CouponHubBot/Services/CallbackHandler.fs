@@ -371,8 +371,7 @@ type CallbackHandler(
                                 | Some couponId when couponId > 0 ->
                                     let action = if actor = UseCouponAs.Holder then "used" else "reportedUsed"
                                     Metrics.callbackTotal.Add(1L, KeyValuePair("action", box action))
-                                    let source = { is_photo = isPhoto; message_id = messageId }
-                                    do! commandHandler.HandleUsed user chatId couponId actor source
+                                    do! commandHandler.HandleUsed user chatId couponId actor (messageId, isPhoto)
                                 | _ -> ()
                             }
                         match data.Split(':') with
