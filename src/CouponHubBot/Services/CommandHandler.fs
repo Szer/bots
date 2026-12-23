@@ -264,16 +264,6 @@ type CommandHandler(
                 do! sendText chatId "Купон не найден или недоступен."
         }
 
-    let handleUsed (user: DbUser) (chatId: int64) (couponId: int) =
-        task {
-            let! updated = db.MarkUsed(couponId, user.id)
-            if updated then
-                do! sendText chatId $"Купон ID:{couponId} отмечен как использованный."
-            else
-                do! sendText chatId $"Не получилось отметить купон ID:{couponId}. Убедись что он взят тобой."
-            return updated
-        }
-
     let handleReturn (user: DbUser) (chatId: int64) (couponId: int) =
         task {
             let! updated = db.ReturnToAvailable(couponId, user.id)
@@ -318,7 +308,7 @@ type CommandHandler(
                     + "ℹ️ «Аннулировано» — купон, использованный вне бота (в приложении или на сайте Dunnes). Аннулируй его в /added, чтобы он не висел в боте как доступный.")
         }
 
-    let handleMy (user: DbUser) (chatId: int64) =
+    let handleMy (user: DbUser) (chatId: int64) (editMessageId: int64 option) =
         task {
             let! taken = db.GetCouponsTakenBy(user.id)
             let! reported = db.GetReportedCouponsByOwner(user.id)
@@ -333,10 +323,11 @@ type CommandHandler(
             // 1) Photo(s) — SendPhoto for single item, SendMediaGroup for 2–10 (Telegram requires
             // 2–10 items in a media group). Only for held (taken) coupons; reported coupons are
             // text-only, same as /added.
-            if shown.Length = 1 then
-                do! BotHelpers.sendPhoto tg chatId shown[0].photo_file_id
-            elif shown.Length > 1 then
-                do! BotHelpers.sendMediaGroupPhotos tg chatId (shown |> Array.map (fun c -> c.photo_file_id))
+            if editMessageId.IsNone then
+                if shown.Length = 1 then
+                    do! BotHelpers.sendPhoto tg chatId shown[0].photo_file_id
+                elif shown.Length > 1 then
+                    do! BotHelpers.sendMediaGroupPhotos tg chatId (shown |> Array.map (fun c -> c.photo_file_id))
 
             // 2) Text + inline buttons
             let truncationNote =
@@ -398,10 +389,43 @@ type CommandHandler(
                        [| InlineKeyboardButton.Create("Мои добавленные", callbackData = "myAdded") |] |]
                 InlineKeyboardMarkup.Create(Array.concat [ takenRows; reportedRows; bottomRows ])
 
-            do!
-                BotHelpers.sendTextMarkup tg chatId
-                    $"{todayStr}\n\n{takenSection}{reportedSection}{hint}"
-                    kb
+            let text = $"{todayStr}\n\n{takenSection}{reportedSection}{hint}"
+            match editMessageId with
+            | Some id -> do! BotHelpers.editMessageTextMarkup tg chatId id text kb
+            | None -> do! BotHelpers.sendTextMarkup tg chatId text kb
+        }
+
+    let cleanUsedMessage user (chatId: int64) (messageId, isPhoto) =
+        task {
+            try
+                if isPhoto then
+                    match! tg.Call(Funogram.Telegram.Req.DeleteMessage.Make(chatId, messageId)) with
+                    | Ok true -> ()
+                    | _ ->
+                        do! tg.CallExn(Funogram.Telegram.Req.EditMessageReplyMarkup.Make(chatId = ChatId.Int chatId, messageId = messageId))
+                            |> taskIgnore
+                else
+                    do! handleMy user chatId (Some messageId)
+            with
+            | TelegramApiException e when e.Description.Contains("message is not modified") -> ()
+            | ex -> logger.LogWarning(ex, "Could not clear coupon buttons on message {MessageId}", messageId)
+        }
+
+    let handleUsed (user: DbUser) chatId couponId actor source =
+        task {
+            let confirm text =
+                match source with
+                | None -> sendText chatId text
+                | Some message -> Task.WhenAll(sendText chatId text, cleanUsedMessage user chatId message) |> taskIgnore
+
+            match! db.MarkUsed(couponId, user.id, actor) with
+            | MarkUsedResult.Marked ->
+                do! confirm $"Купон ID:{couponId} отмечен как использованный."
+            | MarkUsedResult.AlreadyUsed ->
+                do! confirm $"Купон ID:{couponId} уже отмечен как использованный ✅"
+            | MarkUsedResult.NotAllowed ->
+                let hint = if actor = UseCouponAs.Holder then " Убедись что он взят тобой." else ""
+                do! sendText chatId $"Не получилось отметить купон ID:{couponId}.{hint}"
         }
 
     let handleAdded (user: DbUser) (chatId: int64) =
@@ -498,17 +522,6 @@ type CommandHandler(
                 do! sendText chatId $"Спасибо! Купон ID:{couponId} отправлен владельцу {ownerHandle}. Он больше не в общем пуле.{notifyWarning}"
         }
 
-    // Adder's own path from 'reported' -> 'used' (§4), distinct from handleUsed (taker-only, 'taken' -> 'used').
-    let handleReportedUsed (user: DbUser) (chatId: int64) (couponId: int) =
-        task {
-            let! updated = db.MarkReportedUsed(couponId, user.id)
-            if updated then
-                do! sendText chatId $"Купон ID:{couponId} отмечен как использованный."
-            else
-                do! sendText chatId $"Не получилось отметить купон ID:{couponId}."
-            return updated
-        }
-
     let handleFeedback (user: DbUser) (chatId: int64) =
         task {
             if options.Value.FeedbackAdminIds.Length = 0 then
@@ -523,10 +536,9 @@ type CommandHandler(
     member _.HandleTake (taker: DbUser) (chatId: int64) (couponId: int) = handleTake taker chatId couponId
     member _.HandleBarcode (user: DbUser) (chatId: int64) (couponId: int) = handleBarcode user chatId couponId
     member _.HandleReturn (user: DbUser) (chatId: int64) (couponId: int) = handleReturn user chatId couponId
-    member _.HandleUsed (user: DbUser) (chatId: int64) (couponId: int) = handleUsed user chatId couponId
+    member _.HandleUsed user chatId couponId actor message = handleUsed user chatId couponId actor (Some message)
     member _.HandleVoid (user: DbUser) (chatId: int64) (couponId: int) (isAdmin: bool) (deleteMsg: bool) (msgIdToDelete: int64 option) = handleVoid user chatId couponId isAdmin deleteMsg msgIdToDelete
     member _.HandleReport (user: DbUser) (chatId: int64) (couponId: int) = handleReport user chatId couponId
-    member _.HandleReportedUsed (user: DbUser) (chatId: int64) (couponId: int) = handleReportedUsed user chatId couponId
     member _.HandleAdded (user: DbUser) (chatId: int64) = handleAdded user chatId
     member _.HandleUndo (adminId: int64) (chatId: int64) (couponId: int) = handleUndo adminId chatId couponId
     /// Admin-only; CallbackHandler is responsible for the admin check on its own callback path.
@@ -576,10 +588,10 @@ type CommandHandler(
                 do! handleCoupons msg.Chat.Id // legacy alias (list)
             | Some "/my" ->
                 recordCommand "my"
-                do! handleMy user msg.Chat.Id
+                do! handleMy user msg.Chat.Id None
             | Some "/m" ->
                 recordCommand "my"
-                do! handleMy user msg.Chat.Id
+                do! handleMy user msg.Chat.Id None
             | Some "/added" ->
                 recordCommand "added"
                 do! handleAdded user msg.Chat.Id
@@ -612,9 +624,7 @@ type CommandHandler(
             | Some t when t.StartsWith("/used ") ->
                 recordCommand "used"
                 match t.Split([|' '|], System.StringSplitOptions.RemoveEmptyEntries) |> Array.tryLast |> Option.bind BotHelpers.parseInt with
-                | Some couponId ->
-                    let! _ = handleUsed user msg.Chat.Id couponId
-                    ()
+                | Some couponId -> do! handleUsed user msg.Chat.Id couponId UseCouponAs.Holder None
                 | None -> do! sendText msg.Chat.Id "Формат: /used <id>"
             | Some t when t.StartsWith("/return ") ->
                 recordCommand "return"

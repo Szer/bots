@@ -364,19 +364,21 @@ type CallbackHandler(
                                     do! BotHelpers.deleteMessage tg chatId messageId
                                 with _ -> ()
                         | None -> ()
-                    elif isPrivateChat && hasData && data.StartsWith("used:") then
-                        Metrics.callbackTotal.Add(1L, KeyValuePair("action", box "used"))
-                        let deleteOnSuccess = data.EndsWith(":del")
-                        let baseData = if deleteOnSuccess then data.Substring(0, data.Length - 4) else data
-                        let idStr = baseData.Substring("used:".Length)
-                        match BotHelpers.parseInt idStr with
-                        | Some couponId ->
-                            let! ok = commandHandler.HandleUsed user chatId couponId
-                            if ok && deleteOnSuccess then
-                                try
-                                    do! BotHelpers.deleteMessage tg chatId messageId
-                                with _ -> ()
-                        | None -> ()
+                    elif isPrivateChat && (data.StartsWith("used:") || data.StartsWith("reportedUsed:")) then
+                        let markUsed actor isPhoto id =
+                            task {
+                                match BotHelpers.parseInt id with
+                                | Some couponId when couponId > 0 ->
+                                    let action = if actor = UseCouponAs.Holder then "used" else "reportedUsed"
+                                    Metrics.callbackTotal.Add(1L, KeyValuePair("action", box action))
+                                    do! commandHandler.HandleUsed user chatId couponId actor (messageId, isPhoto)
+                                | _ -> ()
+                            }
+                        match data.Split(':') with
+                        | [| "used"; id |] -> do! markUsed UseCouponAs.Holder false id
+                        | [| "used"; id; "del" |] -> do! markUsed UseCouponAs.Holder true id
+                        | [| "reportedUsed"; id |] -> do! markUsed UseCouponAs.Owner false id
+                        | _ -> ()
                     elif isPrivateChat && hasData && data.StartsWith("void:") then
                         Metrics.callbackTotal.Add(1L, KeyValuePair("action", box "void"))
                         let deleteOnSuccess = data.EndsWith(":del")
@@ -386,15 +388,6 @@ type CallbackHandler(
                         | Some couponId ->
                             let isAdmin = options.Value.FeedbackAdminIds |> Array.contains user.id
                             do! commandHandler.HandleVoid user chatId couponId isAdmin deleteOnSuccess (Some messageId)
-                        | None -> ()
-                    elif isPrivateChat && hasData && data.StartsWith("reportedUsed:") then
-                        // Adder marks their own 'reported' coupon as used (§4) — distinct from "used:" (taker-only).
-                        Metrics.callbackTotal.Add(1L, KeyValuePair("action", box "reportedUsed"))
-                        let idStr = data.Substring("reportedUsed:".Length)
-                        match BotHelpers.parseInt idStr with
-                        | Some couponId ->
-                            let! _ = commandHandler.HandleReportedUsed user chatId couponId
-                            ()
                         | None -> ()
                     elif isPrivateChat && hasData && data = "report" then
                         // Bottom-row entry point from /my (§3b): "Какой купон уже использован?"
