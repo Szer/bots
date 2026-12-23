@@ -9,8 +9,8 @@ PostgreSQL 17.10. Migrations managed by Flyway.
 ### coupon table
 
 Key columns:
-- `status TEXT NOT NULL DEFAULT 'available'` — valid values: `available`, `taken`, `used`, `voided`
-- `taken_by BIGINT NULL` — user who took the coupon (NULL when available/voided)
+- `status TEXT NOT NULL DEFAULT 'available'` can be `available`, `taken`, `reported`, `used` or `voided`.
+- `taken_by` identifies the holder and remains set after the holder marks the coupon used. Reporting clears it, so an owner-confirmed use has no holder.
 - `barcode_text TEXT NULL` — barcode decoded from coupon photo
 
 ### pending_add table
@@ -19,7 +19,11 @@ Wizard state for `/add` flow:
 
 ### coupon_event table
 
-Event types: `added`, `taken`, `returned`, `used`, `voided`
+Tracks `added`, `taken`, `returned`, `reported`, `used`, `voided` and reversals. Repeating a confirmation leaves the event history unchanged.
+
+### coupon_action_message table
+
+Stores the latest private photo and `/my` message IDs per coupon and user. Marking a coupon used consumes these IDs in the same transaction so either bot replica can update both messages.
 
 ### coupon_ocr table
 

@@ -16,6 +16,22 @@ type TakeCouponResult =
     | LimitReached
 
 [<RequireQualifiedAccess>]
+type UseCouponAs =
+    | Holder
+    | Owner
+
+[<CLIMutable>]
+type CouponActionMessage =
+    { is_photo: bool
+      message_id: int64 }
+
+[<RequireQualifiedAccess>]
+type MarkUsedResult =
+    | Marked of CouponActionMessage array
+    | AlreadyUsed
+    | NotAllowed
+
+[<RequireQualifiedAccess>]
 type AddCouponResult =
     | Added of Coupon
     | Expired
@@ -835,28 +851,62 @@ RETURNING *;
                 return Taken coupon
         }
 
-    member _.MarkUsed(couponId, userId) =
+    member _.RememberCouponMessage(couponIds: int array, userId: int64, message: CouponActionMessage) =
+        task {
+            if couponIds.Length > 0 then
+                use! conn = openConn()
+                let sql =
+                    """
+INSERT INTO coupon_action_message (coupon_id, user_id, is_photo, message_id)
+SELECT id, @user_id, @is_photo, @message_id
+FROM coupon
+WHERE id = ANY(@ids)
+  AND ((status = 'taken' AND taken_by = @user_id)
+    OR (status = 'reported' AND owner_id = @user_id AND NOT @is_photo))
+ORDER BY id
+ON CONFLICT (coupon_id, user_id, is_photo) DO UPDATE
+SET message_id = EXCLUDED.message_id
+WHERE coupon_action_message.message_id < EXCLUDED.message_id;
+"""
+                do! conn.ExecuteAsync(sql, {| ids = couponIds; user_id = userId
+                                              is_photo = message.is_photo; message_id = message.message_id |}) |> taskIgnore
+        }
+
+    member _.MarkUsed(couponId: int, userId: int64, actor: UseCouponAs) =
         task {
             use! conn = openConn()
             use tx = conn.BeginTransaction(IsolationLevel.ReadCommitted)
-
-            //language=postgresql
+            let source =
+                match actor with
+                | UseCouponAs.Holder -> "taken"
+                | UseCouponAs.Owner -> "reported"
+            let args = {| coupon_id = couponId; user_id = userId; source = source |}
+            // Reported coupons have no holder. Only their owner can confirm external use.
             let sql =
                 """
-UPDATE coupon
-SET status = 'used'
+SELECT status FROM coupon
 WHERE id = @coupon_id
-AND status = 'taken'
-AND taken_by = @user_id;
+  AND status IN (@source, 'used')
+  AND ((@source = 'taken' AND taken_by = @user_id)
+    OR (@source = 'reported' AND taken_by IS NULL AND owner_id = @user_id))
+FOR UPDATE;
 """
-            let! rows = conn.ExecuteAsync(sql, {| coupon_id = couponId; user_id = userId |}, tx)
-            if rows = 1 then
-                do! insertEvent conn tx couponId userId "used" None
-                do! tx.CommitAsync()
-                return true
-            else
+            let! rows = conn.QueryAsync<string>(sql, args, tx)
+            match rows |> Seq.tryHead with
+            | None ->
                 do! tx.RollbackAsync()
-                return false
+                return MarkUsedResult.NotAllowed
+            | Some "used" ->
+                do! tx.RollbackAsync()
+                return MarkUsedResult.AlreadyUsed
+            | Some _ ->
+                do! conn.ExecuteAsync("UPDATE coupon SET status = 'used' WHERE id = @coupon_id", args, tx) |> taskIgnore
+                do! insertEvent conn tx couponId userId "used" None
+                let! messages = conn.QueryAsync<CouponActionMessage>(
+                    """DELETE FROM coupon_action_message WHERE coupon_id = @coupon_id AND user_id = @user_id
+                       RETURNING is_photo, message_id""", args, tx)
+                do! tx.CommitAsync()
+                return MarkUsedResult.Marked (Seq.toArray messages)
         }
 
     member _.ReturnToAvailable(couponId, userId) =
@@ -1269,32 +1319,6 @@ ORDER BY expires_at, id;
 """
             let! coupons = conn.QueryAsync<Coupon>(sql, {| owner_id = ownerId |})
             return coupons |> Seq.toArray
-        }
-
-    /// Owner-only path from 'reported' -> 'used' (distinct from MarkUsed, which is taker-only
-    /// from 'taken').
-    member _.MarkReportedUsed(couponId: int, ownerId: int64) =
-        task {
-            use! conn = openConn()
-            use tx = conn.BeginTransaction(IsolationLevel.ReadCommitted)
-
-            //language=postgresql
-            let sql =
-                """
-UPDATE coupon
-SET status = 'used'
-WHERE id = @coupon_id
-  AND status = 'reported'
-  AND owner_id = @owner_id;
-"""
-            let! rows = conn.ExecuteAsync(sql, {| coupon_id = couponId; owner_id = ownerId |}, tx)
-            if rows = 1 then
-                do! insertEvent conn tx couponId ownerId "used" None
-                do! tx.CommitAsync()
-                return true
-            else
-                do! tx.RollbackAsync()
-                return false
         }
 
     /// Admin-only rewind: reverses the latest *live* (not-yet-reverted) action on a coupon

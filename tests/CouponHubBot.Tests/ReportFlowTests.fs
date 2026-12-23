@@ -317,6 +317,16 @@ type ReportFlowTests(fixture: DefaultCouponHubTestContainers) =
             Assert.True(findCallWithText calls owner.Id "отмечен как использованный",
                 "Expected confirmation that the coupon was marked used")
 
+            do! fixture.ClearFakeCalls()
+            let! _ = fixture.SendUpdate(Tg.dmCallback($"reportedUsed:{couponId}", owner))
+            let! _ = fixture.SendUpdate(Tg.dmCallback($"used:{couponId}", taker))
+            let! replies = fixture.GetFakeCalls("sendMessage")
+            Assert.True(findCallWithText replies owner.Id $"Купон ID:{couponId} уже отмечен как использованный")
+            Assert.True(findCallWithText replies taker.Id "Не получилось")
+            let! edits = fixture.GetFakeCalls("editMessageText")
+            Assert.True(findCallWithText edits owner.Id "Мои купоны:\n—")
+            Assert.False(Assert.Single(edits).Body.Contains($"reportedUsed:{couponId}"))
+
             let! status = getCouponStatus couponId
             Assert.Equal("used", status)
             let! usedCount = getEventCountByUser couponId "used" owner.Id
